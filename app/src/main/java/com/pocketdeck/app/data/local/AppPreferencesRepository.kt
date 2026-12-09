@@ -1,0 +1,205 @@
+package com.pocketdeck.app.data.local
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.pocketdeck.app.BuildConfig
+import com.pocketdeck.app.data.model.AvatarBadge
+import com.pocketdeck.app.data.model.SavedWebsite
+import com.pocketdeck.app.data.model.ThemeMode
+import com.pocketdeck.app.data.model.UserProfile
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.util.UUID
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "pocketdeck_prefs")
+
+class AppPreferencesRepository(private val context: Context) {
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    private object Keys {
+        val WEBSITES_JSON = stringPreferencesKey("websites_json")
+        val HIGH_SCORE = intPreferencesKey("game_2048_high_score")
+        val PROFILE_NAME = stringPreferencesKey("profile_name")
+        val PROFILE_BIO = stringPreferencesKey("profile_bio")
+        val AVATAR_BADGE = stringPreferencesKey("avatar_badge")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val CUSTOM_GEMINI_KEY = stringPreferencesKey("custom_gemini_key")
+    }
+
+    companion object {
+        val STARTER_WEBSITES = listOf(
+            SavedWebsite(
+                id = "starter_wikipedia",
+                name = "Wikipedia",
+                url = "https://en.m.wikipedia.org",
+                accentHex = 0xFF2563EB,
+                isStarter = true
+            ),
+            SavedWebsite(
+                id = "starter_bbc",
+                name = "BBC News",
+                url = "https://www.bbc.com/news",
+                accentHex = 0xFFDC2626,
+                isStarter = true
+            ),
+            SavedWebsite(
+                id = "starter_mdn",
+                name = "MDN Docs",
+                url = "https://developer.mozilla.org",
+                accentHex = 0xFF059669,
+                isStarter = true
+            )
+        )
+
+        val WEBSITE_ACCENT_PALETTE = listOf(
+            0xFF2563EB,
+            0xFF059669,
+            0xFFD97706,
+            0xFF7C3AED,
+            0xFF0284C7,
+            0xFFDC2626,
+            0xFF0D9488
+        )
+    }
+
+    val websitesFlow: Flow<List<SavedWebsite>> = context.dataStore.data.map { prefs ->
+        val raw = prefs[Keys.WEBSITES_JSON]
+        if (raw.isNullOrBlank()) {
+            STARTER_WEBSITES
+        } else {
+            runCatching { json.decodeFromString<List<SavedWebsite>>(raw) }
+                .getOrDefault(STARTER_WEBSITES)
+        }
+    }
+
+    val highScoreFlow: Flow<Int> = context.dataStore.data.map { prefs ->
+        prefs[Keys.HIGH_SCORE] ?: 0
+    }
+
+    val profileFlow: Flow<UserProfile> = context.dataStore.data.map { prefs ->
+        val badge = prefs[Keys.AVATAR_BADGE]?.let { name ->
+            runCatching { AvatarBadge.valueOf(name) }.getOrDefault(AvatarBadge.COMPASS)
+        } ?: AvatarBadge.COMPASS
+
+        val theme = prefs[Keys.THEME_MODE]?.let { name ->
+            runCatching { ThemeMode.valueOf(name) }.getOrDefault(ThemeMode.SYSTEM)
+        } ?: ThemeMode.SYSTEM
+
+        UserProfile(
+            name = prefs[Keys.PROFILE_NAME] ?: "Alex Rivera",
+            bio = prefs[Keys.PROFILE_BIO] ?: "Exploring quick web apps, crisp puzzles, and fast answers on mobile.",
+            avatarBadge = badge,
+            themeMode = theme
+        )
+    }
+
+    val customApiKeyFlow: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[Keys.CUSTOM_GEMINI_KEY] ?: ""
+    }
+
+    suspend fun resolveGeminiApiKey(): String {
+        val customKey = customApiKeyFlow.first().trim()
+        if (customKey.isNotEmpty()) return customKey
+        return BuildConfig.GEMINI_API_KEY.trim()
+    }
+
+    suspend fun saveCustomGeminiApiKey(apiKey: String) {
+        context.dataStore.edit { prefs ->
+            val trimmed = apiKey.trim()
+            if (trimmed.isEmpty()) {
+                prefs.remove(Keys.CUSTOM_GEMINI_KEY)
+            } else {
+                prefs[Keys.CUSTOM_GEMINI_KEY] = trimmed
+            }
+        }
+    }
+
+    suspend fun addWebsite(name: String, rawUrl: String) {
+        val normalizedUrl = normalizeUrl(rawUrl)
+        val trimmedName = name.trim().ifBlank { normalizedUrl }
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.WEBSITES_JSON]?.let {
+                runCatching { json.decodeFromString<List<SavedWebsite>>(it) }.getOrNull()
+            } ?: STARTER_WEBSITES
+
+            val accent = WEBSITE_ACCENT_PALETTE[current.size % WEBSITE_ACCENT_PALETTE.size]
+            val updated = current + SavedWebsite(
+                id = UUID.randomUUID().toString(),
+                name = trimmedName,
+                url = normalizedUrl,
+                accentHex = accent,
+                isStarter = false
+            )
+            prefs[Keys.WEBSITES_JSON] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun removeWebsite(id: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.WEBSITES_JSON]?.let {
+                runCatching { json.decodeFromString<List<SavedWebsite>>(it) }.getOrNull()
+            } ?: STARTER_WEBSITES
+
+            val updated = current.filterNot { it.id == id }
+            prefs[Keys.WEBSITES_JSON] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun restoreStarterWebsites() {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.WEBSITES_JSON]?.let {
+                runCatching { json.decodeFromString<List<SavedWebsite>>(it) }.getOrNull()
+            } ?: emptyList()
+
+            val existingIds = current.map { it.id }.toSet()
+            val missingStarters = STARTER_WEBSITES.filterNot { it.id in existingIds }
+            prefs[Keys.WEBSITES_JSON] = json.encodeToString(missingStarters + current)
+        }
+    }
+
+    suspend fun updateHighScoreIfHigher(score: Int) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.HIGH_SCORE] ?: 0
+            if (score > current) {
+                prefs[Keys.HIGH_SCORE] = score
+            }
+        }
+    }
+
+    suspend fun updateProfile(name: String, bio: String, badge: AvatarBadge) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.PROFILE_NAME] = name.trim().ifBlank { "Alex Rivera" }
+            prefs[Keys.PROFILE_BIO] = bio.trim()
+            prefs[Keys.AVATAR_BADGE] = badge.name
+        }
+    }
+
+    suspend fun updateThemeMode(themeMode: ThemeMode) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = themeMode.name
+        }
+    }
+
+    private fun normalizeUrl(input: String): String {
+        val trimmed = input.trim()
+        return if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+    }
+}

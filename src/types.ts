@@ -1,0 +1,35 @@
+export type TabKey = 'app_hub' | 'ai_chat' | 'mini_game' | 'profile';
+
+export type ThemeMode = 'system' | 'light' | 'dark';
+
+export type AvatarBadgeId = 'compass' | 'bolt' | 'terminal' | 'palette' | 'globe' | 'rocket';
+
+export interface SavedWebsite {
+  id: string;
+  name: string;
+  url: string;
+  accentColor: string;
+  isStarter: boolean;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'model';
+  text: string;
+  timestamp: number;
+}
+
+export interface UserProfile {
+  name: string;
+  bio: string;
+  avatarBadge: AvatarBadgeId;
+  themeMode: ThemeMode;
+}
+
+export interface AndroidFileEntry {
+  path: string;
+  language: string;
+  isBinary: boolean;
+  size: number;
+  content: string | null;
+}

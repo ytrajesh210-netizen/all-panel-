@@ -1,0 +1,49 @@
+package com.pocketdeck.app.ui.screens.apphub
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.pocketdeck.app.data.local.AppPreferencesRepository
+import com.pocketdeck.app.data.model.SavedWebsite
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class AppHubViewModel(
+    private val repository: AppPreferencesRepository
+) : ViewModel() {
+
+    val websites: StateFlow<List<SavedWebsite>> = repository.websitesFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = AppPreferencesRepository.STARTER_WEBSITES
+        )
+
+    fun addWebsite(name: String, url: String) {
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            repository.addWebsite(name = name, rawUrl = url)
+        }
+    }
+
+    fun removeWebsite(id: String) {
+        viewModelScope.launch {
+            repository.removeWebsite(id)
+        }
+    }
+
+    fun restoreStarters() {
+        viewModelScope.launch {
+            repository.restoreStarterWebsites()
+        }
+    }
+
+    class Factory(private val repository: AppPreferencesRepository) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return AppHubViewModel(repository) as T
+        }
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "PocketDeck",
+  "description": "Native Android Kotlin + Jetpack Compose Material 3 app featuring an App Hub WebView launcher, Gemini 2.5 Flash AI Chat, 2048 Mini Game, and Profile preferences.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

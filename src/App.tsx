@@ -1,0 +1,230 @@
+import React, { useEffect, useState } from 'react';
+import { Code2, Grid2x2, LayoutGrid, MessageSquareMore, UserRound, X } from 'lucide-react';
+import { AppHubView } from './components/AppHubView';
+import { AiChatView } from './components/AiChatView';
+import { MiniGameView } from './components/MiniGameView';
+import { ProfileView } from './components/ProfileView';
+import { AndroidProjectExplorer } from './components/AndroidProjectExplorer';
+import { SavedWebsite, TabKey, UserProfile } from './types';
+import {
+  loadHighScore,
+  loadProfile,
+  loadWebsites,
+  normalizeWebsiteUrl,
+  saveHighScore,
+  saveProfile,
+  saveWebsites,
+  STARTER_WEBSITES,
+  WEBSITE_ACCENT_PALETTE,
+} from './utils/storage';
+
+const TABS: Array<{
+  key: TabKey;
+  label: string;
+  Icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { key: 'app_hub', label: 'App Hub', Icon: LayoutGrid },
+  { key: 'ai_chat', label: 'AI Chat', Icon: MessageSquareMore },
+  { key: 'mini_game', label: 'Mini Game', Icon: Grid2x2 },
+  { key: 'profile', label: 'Profile', Icon: UserRound },
+];
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<TabKey>('app_hub');
+  const [websites, setWebsites] = useState<SavedWebsite[]>(() => loadWebsites());
+  const [highScore, setHighScore] = useState<number>(() => loadHighScore());
+  const [profile, setProfile] = useState<UserProfile>(() => loadProfile());
+  const [mobileCodeOpen, setMobileCodeOpen] = useState(false);
+
+  useEffect(() => {
+    const applyTheme = () => {
+      const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const shouldBeDark =
+        profile.themeMode === 'dark' || (profile.themeMode === 'system' && systemDark);
+      document.documentElement.classList.toggle('dark', shouldBeDark);
+    };
+
+    applyTheme();
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    media.addEventListener('change', applyTheme);
+    return () => media.removeEventListener('change', applyTheme);
+  }, [profile.themeMode]);
+
+  const handleAddWebsite = (name: string, rawUrl: string) => {
+    const url = normalizeWebsiteUrl(rawUrl);
+    const accentColor = WEBSITE_ACCENT_PALETTE[websites.length % WEBSITE_ACCENT_PALETTE.length];
+    const updated: SavedWebsite[] = [
+      ...websites,
+      {
+        id: `site_${Date.now()}`,
+        name,
+        url,
+        accentColor,
+        isStarter: false,
+      },
+    ];
+    setWebsites(updated);
+    saveWebsites(updated);
+  };
+
+  const handleRemoveWebsite = (id: string) => {
+    const updated = websites.filter((site) => site.id !== id);
+    setWebsites(updated);
+    saveWebsites(updated);
+  };
+
+  const handleRestoreStarters = () => {
+    const existingIds = new Set(websites.map((w) => w.id));
+    const missing = STARTER_WEBSITES.filter((s) => !existingIds.has(s.id));
+    const updated = [...missing, ...websites];
+    setWebsites(updated);
+    saveWebsites(updated);
+  };
+
+  const handleScoreChange = (score: number) => {
+    if (score > highScore) {
+      setHighScore(score);
+      saveHighScore(score);
+    }
+  };
+
+  const handleUpdateProfile = (next: UserProfile) => {
+    setProfile(next);
+    saveProfile(next);
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F7F9FC] dark:bg-[#0F141E] text-slate-900 dark:text-slate-100">
+      <div className="max-w-7xl mx-auto lg:px-6 lg:py-6 h-[100dvh] flex flex-col">
+        <header className="hidden lg:flex items-center justify-between gap-8 pb-4 shrink-0">
+          <span className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
+            Mexi
+          </span>
+          <nav className="flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-400">
+            {TABS.map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setActiveTab(tab.key)}
+                className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeTab === tab.key
+                    ? 'text-[#1A56DB] dark:text-[#93B4FF] font-semibold'
+                    : 'hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </nav>
+          <a
+            href="/api/download-android-zip"
+            download="Mexi-Android.zip"
+            className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+          >
+            Export Android Project
+          </a>
+        </header>
+
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[430px_1fr] lg:gap-6">
+          <section className="flex flex-col h-full min-h-0 bg-[#F7F9FC] dark:bg-[#0F141E] lg:rounded-3xl lg:border lg:border-slate-200/90 lg:dark:border-slate-800 lg:overflow-hidden lg:shadow-sm">
+            <div className="lg:hidden h-13 px-4 border-b border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-[#171E2C]/90 backdrop-blur-md flex items-center justify-between shrink-0">
+              <span className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                Mexi
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileCodeOpen(true)}
+                className="min-h-[40px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Code2 className="w-3.5 h-3.5" />
+                Android Code
+              </button>
+            </div>
+
+            <main className="flex-1 min-h-0 overflow-hidden">
+              {activeTab === 'app_hub' && (
+                <AppHubView
+                  websites={websites}
+                  onAddWebsite={handleAddWebsite}
+                  onRemoveWebsite={handleRemoveWebsite}
+                  onRestoreStarters={handleRestoreStarters}
+                />
+              )}
+              {activeTab === 'ai_chat' && <AiChatView />}
+              {activeTab === 'mini_game' && (
+                <MiniGameView highScore={highScore} onScoreChange={handleScoreChange} />
+              )}
+              {activeTab === 'profile' && (
+                <ProfileView
+                  profile={profile}
+                  savedAppsCount={websites.length}
+                  highScore={highScore}
+                  onUpdateProfile={handleUpdateProfile}
+                />
+              )}
+            </main>
+
+            <nav
+              aria-label="Primary Navigation"
+              className="h-16 px-2 border-t border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-[#171E2C]/95 backdrop-blur-md grid grid-cols-4 items-center shrink-0"
+            >
+              {TABS.map((tab) => {
+                const isActive = activeTab === tab.key;
+                const IconComp = tab.Icon;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setActiveTab(tab.key)}
+                    className="min-h-[48px] flex flex-col items-center justify-center gap-1 cursor-pointer group"
+                  >
+                    <span
+                      className={`px-4 py-1 rounded-full transition-colors ${
+                        isActive
+                          ? 'bg-[#DCE6FF] dark:bg-[#153E99] text-[#001947] dark:text-[#DCE6FF]'
+                          : 'text-slate-500 dark:text-slate-400 group-hover:text-slate-900 dark:group-hover:text-slate-200'
+                      }`}
+                    >
+                      <IconComp className="w-5 h-5" />
+                    </span>
+                    <span
+                      className={`text-[11px] font-medium whitespace-nowrap ${
+                        isActive
+                          ? 'text-[#1A56DB] dark:text-[#93B4FF] font-semibold'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {tab.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </nav>
+          </section>
+
+          <section className="hidden lg:block min-h-0 h-full">
+            <AndroidProjectExplorer />
+          </section>
+        </div>
+      </div>
+
+      {mobileCodeOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden bg-black/50 backdrop-blur-xs flex flex-col p-3">
+          <div className="flex justify-end mb-2">
+            <button
+              type="button"
+              onClick={() => setMobileCodeOpen(false)}
+              className="min-w-[44px] min-h-[44px] rounded-full bg-white dark:bg-[#171E2C] text-slate-900 dark:text-slate-100 flex items-center justify-center shadow-md cursor-pointer"
+              aria-label="Close Android source viewer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+          <div className="flex-1 min-h-0">
+            <AndroidProjectExplorer />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
