@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -95,7 +96,7 @@ fun WebViewScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(if (isLiveShell) Color(0xFF0A0C10) else MaterialTheme.colorScheme.background)
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
         AndroidView(
@@ -106,6 +107,7 @@ fun WebViewScreen(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
+                    setBackgroundColor(0xFF0A0C10.toInt())
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     settings.useWideViewPort = true
@@ -113,11 +115,7 @@ fun WebViewScreen(
                     settings.setSupportZoom(!isLiveShell)
                     settings.builtInZoomControls = !isLiveShell
                     settings.displayZoomControls = false
-                    settings.cacheMode = if (isLiveShell) {
-                        WebSettings.LOAD_NO_CACHE
-                    } else {
-                        WebSettings.LOAD_DEFAULT
-                    }
+                    settings.cacheMode = WebSettings.LOAD_DEFAULT
 
                     if (isLiveShell) {
                         addJavascriptInterface(

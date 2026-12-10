@@ -35,11 +35,9 @@ export default function App() {
   const [highScore, setHighScore] = useState<number>(() => loadHighScore());
   const [profile, setProfile] = useState<UserProfile>(() => loadProfile());
   const [mobileCodeOpen, setMobileCodeOpen] = useState(false);
-  const [isSyncingHub, setIsSyncingHub] = useState(false);
   const isAndroidShell = typeof window !== 'undefined' && Boolean(window.MexiNative);
 
   const syncCatalogFromServer = useCallback(async () => {
-    setIsSyncingHub(true);
     try {
       let res = await fetch('/api/hub-apps', { cache: 'no-store' }).catch(() => null);
       if (!res || !res.ok || !(res.headers.get('content-type') || '').includes('application/json')) {
@@ -67,8 +65,6 @@ export default function App() {
       });
     } catch {
       // Keep cached local apps when offline
-    } finally {
-      setIsSyncingHub(false);
     }
   }, []);
 
@@ -213,8 +209,6 @@ export default function App() {
               {activeTab === 'app_hub' && (
                 <AppHubView
                   websites={websites}
-                  isSyncing={isSyncingHub}
-                  onSyncCatalog={syncCatalogFromServer}
                   onAddWebsite={handleAddWebsite}
                   onRemoveWebsite={handleRemoveWebsite}
                   onRestoreStarters={handleRestoreStarters}
