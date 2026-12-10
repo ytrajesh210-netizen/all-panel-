@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.pocketdeck.app.data.local.AppPreferencesRepository
+import com.pocketdeck.app.data.model.AppTier
 import com.pocketdeck.app.data.model.SavedWebsite
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -21,10 +22,10 @@ class AppHubViewModel(
             initialValue = AppPreferencesRepository.STARTER_WEBSITES
         )
 
-    fun addWebsite(name: String, url: String) {
+    fun addWebsite(name: String, url: String, tier: AppTier) {
         if (url.isBlank()) return
         viewModelScope.launch {
-            repository.addWebsite(name = name, rawUrl = url)
+            repository.addWebsite(name = name, rawUrl = url, tier = tier)
         }
     }
 

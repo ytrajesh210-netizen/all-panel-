@@ -1,19 +1,19 @@
 import { SavedWebsite, UserProfile } from '../types';
 
 const KEYS = {
-  WEBSITES: 'pocketdeck_websites_v1',
+  WEBSITES: 'mexi_websites_v2',
   HIGH_SCORE: 'pocketdeck_2048_high_score_v1',
-  PROFILE: 'pocketdeck_profile_v1',
+  PROFILE: 'mexi_profile_v2',
 };
 
 export const WEBSITE_ACCENT_PALETTE = [
-  '#2563EB',
-  '#059669',
-  '#D97706',
+  '#10B981',
   '#7C3AED',
-  '#0284C7',
-  '#DC2626',
-  '#0D9488',
+  '#3B82F6',
+  '#F59E0B',
+  '#06B6D4',
+  '#EF4444',
+  '#14B8A6',
 ];
 
 export const STARTER_WEBSITES: SavedWebsite[] = [
@@ -21,21 +21,56 @@ export const STARTER_WEBSITES: SavedWebsite[] = [
     id: 'starter_wikipedia',
     name: 'Wikipedia',
     url: 'https://en.m.wikipedia.org',
-    accentColor: '#2563EB',
+    accentColor: '#10B981',
+    tier: 'free',
     isStarter: true,
   },
   {
     id: 'starter_bbc',
     name: 'BBC News',
     url: 'https://www.bbc.com/news',
-    accentColor: '#DC2626',
+    accentColor: '#EF4444',
+    tier: 'free',
     isStarter: true,
   },
   {
     id: 'starter_mdn',
     name: 'MDN Docs',
     url: 'https://developer.mozilla.org',
-    accentColor: '#059669',
+    accentColor: '#3B82F6',
+    tier: 'free',
+    isStarter: true,
+  },
+  {
+    id: 'starter_wolfram',
+    name: 'WolframAlpha',
+    url: 'https://www.wolframalpha.com',
+    accentColor: '#8B5CF6',
+    tier: 'paid',
+    isStarter: true,
+  },
+  {
+    id: 'starter_github',
+    name: 'GitHub',
+    url: 'https://github.com',
+    accentColor: '#6366F1',
+    tier: 'paid',
+    isStarter: true,
+  },
+  {
+    id: 'starter_devdocs',
+    name: 'DevDocs',
+    url: 'https://devdocs.io',
+    accentColor: '#14B8A6',
+    tier: 'paid',
+    isStarter: true,
+  },
+  {
+    id: 'starter_figma',
+    name: 'Figma',
+    url: 'https://www.figma.com',
+    accentColor: '#F59E0B',
+    tier: 'paid',
     isStarter: true,
   },
 ];
@@ -44,7 +79,7 @@ export const DEFAULT_PROFILE: UserProfile = {
   name: 'Alex Rivera',
   bio: 'Exploring quick web apps, crisp puzzles, and fast answers on mobile.',
   avatarBadge: 'compass',
-  themeMode: 'system',
+  themeMode: 'dark',
 };
 
 export function normalizeWebsiteUrl(rawUrl: string): string {

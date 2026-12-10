@@ -5,7 +5,7 @@ import { AiChatView } from './components/AiChatView';
 import { MiniGameView } from './components/MiniGameView';
 import { ProfileView } from './components/ProfileView';
 import { AndroidProjectExplorer } from './components/AndroidProjectExplorer';
-import { SavedWebsite, TabKey, UserProfile } from './types';
+import { AppTier, SavedWebsite, TabKey, UserProfile } from './types';
 import {
   loadHighScore,
   loadProfile,
@@ -50,7 +50,7 @@ export default function App() {
     return () => media.removeEventListener('change', applyTheme);
   }, [profile.themeMode]);
 
-  const handleAddWebsite = (name: string, rawUrl: string) => {
+  const handleAddWebsite = (name: string, rawUrl: string, tier: AppTier) => {
     const url = normalizeWebsiteUrl(rawUrl);
     const accentColor = WEBSITE_ACCENT_PALETTE[websites.length % WEBSITE_ACCENT_PALETTE.length];
     const updated: SavedWebsite[] = [
@@ -60,6 +60,7 @@ export default function App() {
         name,
         url,
         accentColor,
+        tier,
         isStarter: false,
       },
     ];
@@ -94,7 +95,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F9FC] dark:bg-[#0F141E] text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen bg-[#F6F7FB] dark:bg-[#0A0C10] text-slate-900 dark:text-slate-100">
       <div className="max-w-7xl mx-auto lg:px-6 lg:py-6 h-[100dvh] flex flex-col">
         <header className="hidden lg:flex items-center justify-between gap-8 pb-4 shrink-0">
           <span className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
@@ -108,7 +109,7 @@ export default function App() {
                 onClick={() => setActiveTab(tab.key)}
                 className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   activeTab === tab.key
-                    ? 'text-[#1A56DB] dark:text-[#93B4FF] font-semibold'
+                    ? 'text-violet-600 dark:text-violet-400 font-semibold'
                     : 'hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
@@ -126,15 +127,15 @@ export default function App() {
         </header>
 
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[430px_1fr] lg:gap-6">
-          <section className="flex flex-col h-full min-h-0 bg-[#F7F9FC] dark:bg-[#0F141E] lg:rounded-3xl lg:border lg:border-slate-200/90 lg:dark:border-slate-800 lg:overflow-hidden lg:shadow-sm">
-            <div className="lg:hidden h-13 px-4 border-b border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-[#171E2C]/90 backdrop-blur-md flex items-center justify-between shrink-0">
+          <section className="flex flex-col h-full min-h-0 bg-[#F6F7FB] dark:bg-[#0A0C10] lg:rounded-3xl lg:border lg:border-slate-200/90 lg:dark:border-[#282E3D] lg:overflow-hidden lg:shadow-sm">
+            <div className="lg:hidden h-12 px-4 border-b border-slate-200/80 dark:border-[#282E3D] bg-white/90 dark:bg-[#14171F]/90 backdrop-blur-md flex items-center justify-between shrink-0">
               <span className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100">
                 Mexi
               </span>
               <button
                 type="button"
                 onClick={() => setMobileCodeOpen(true)}
-                className="min-h-[40px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                className="min-h-[38px] px-3 rounded-xl bg-slate-100 dark:bg-[#1B202B] text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
                 <Code2 className="w-3.5 h-3.5" />
                 Android Code
@@ -166,7 +167,7 @@ export default function App() {
 
             <nav
               aria-label="Primary Navigation"
-              className="h-16 px-2 border-t border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-[#171E2C]/95 backdrop-blur-md grid grid-cols-4 items-center shrink-0"
+              className="h-16 px-2 border-t border-slate-200/80 dark:border-[#282E3D] bg-white/95 dark:bg-[#14171F]/95 backdrop-blur-md grid grid-cols-4 items-center shrink-0"
             >
               {TABS.map((tab) => {
                 const isActive = activeTab === tab.key;
@@ -181,7 +182,7 @@ export default function App() {
                     <span
                       className={`px-4 py-1 rounded-full transition-colors ${
                         isActive
-                          ? 'bg-[#DCE6FF] dark:bg-[#153E99] text-[#001947] dark:text-[#DCE6FF]'
+                          ? 'bg-violet-100 dark:bg-violet-950 text-violet-700 dark:text-violet-300'
                           : 'text-slate-500 dark:text-slate-400 group-hover:text-slate-900 dark:group-hover:text-slate-200'
                       }`}
                     >
@@ -190,7 +191,7 @@ export default function App() {
                     <span
                       className={`text-[11px] font-medium whitespace-nowrap ${
                         isActive
-                          ? 'text-[#1A56DB] dark:text-[#93B4FF] font-semibold'
+                          ? 'text-violet-700 dark:text-violet-400 font-semibold'
                           : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
@@ -214,7 +215,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setMobileCodeOpen(false)}
-              className="min-w-[44px] min-h-[44px] rounded-full bg-white dark:bg-[#171E2C] text-slate-900 dark:text-slate-100 flex items-center justify-center shadow-md cursor-pointer"
+              className="min-w-[44px] min-h-[44px] rounded-full bg-white dark:bg-[#14171F] text-slate-900 dark:text-slate-100 flex items-center justify-center shadow-md cursor-pointer"
               aria-label="Close Android source viewer"
             >
               <X className="w-5 h-5" />

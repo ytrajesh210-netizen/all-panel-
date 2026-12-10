@@ -1,6 +1,7 @@
 package com.pocketdeck.app.ui.navigation
 
-import android.net.Uri
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
@@ -14,17 +15,19 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import androidx.navigation.navArgument
 import com.pocketdeck.app.data.local.AppPreferencesRepository
+import com.pocketdeck.app.data.model.SavedWebsite
 import com.pocketdeck.app.data.remote.GeminiChatService
 import com.pocketdeck.app.ui.screens.apphub.AppHubScreen
 import com.pocketdeck.app.ui.screens.apphub.AppHubViewModel
@@ -47,8 +50,6 @@ enum class PocketDeckTab(
     PROFILE("profile", "Profile", Icons.Rounded.Person)
 }
 
-private const val ROUTE_WEB_VIEW = "webview?title={title}&url={url}"
-
 @Composable
 fun PocketDeckNavHost(
     repository: AppPreferencesRepository,
@@ -57,7 +58,7 @@ fun PocketDeckNavHost(
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val showBottomBar = currentRoute in PocketDeckTab.entries.map { it.route }
+    var activeWebsite by remember { mutableStateOf<SavedWebsite?>(null) }
 
     val appHubViewModel: AppHubViewModel = viewModel(
         factory = AppHubViewModel.Factory(repository)
@@ -72,9 +73,9 @@ fun PocketDeckNavHost(
         factory = ProfileViewModel.Factory(repository)
     )
 
-    Scaffold(
-        bottomBar = {
-            if (showBottomBar) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            bottomBar = {
                 NavigationBar {
                     PocketDeckTab.entries.forEach { tab ->
                         NavigationBarItem(
@@ -99,47 +100,38 @@ fun PocketDeckNavHost(
                     }
                 }
             }
+        ) { innerPadding ->
+            NavHost(
+                navController = navController,
+                startDestination = PocketDeckTab.APP_HUB.route,
+                modifier = Modifier.padding(innerPadding)
+            ) {
+                composable(PocketDeckTab.APP_HUB.route) {
+                    AppHubScreen(
+                        viewModel = appHubViewModel,
+                        onOpenWebsite = { site ->
+                            activeWebsite = site
+                        }
+                    )
+                }
+                composable(PocketDeckTab.AI_CHAT.route) {
+                    AiChatScreen(viewModel = aiChatViewModel)
+                }
+                composable(PocketDeckTab.MINI_GAME.route) {
+                    MiniGameScreen(viewModel = miniGameViewModel)
+                }
+                composable(PocketDeckTab.PROFILE.route) {
+                    ProfileScreen(viewModel = profileViewModel)
+                }
+            }
         }
-    ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = PocketDeckTab.APP_HUB.route,
-            modifier = Modifier.padding(innerPadding)
-        ) {
-            composable(PocketDeckTab.APP_HUB.route) {
-                AppHubScreen(
-                    viewModel = appHubViewModel,
-                    onOpenWebsite = { site ->
-                        val encodedTitle = Uri.encode(site.name)
-                        val encodedUrl = Uri.encode(site.url)
-                        navController.navigate("webview?title=$encodedTitle&url=$encodedUrl")
-                    }
-                )
-            }
-            composable(PocketDeckTab.AI_CHAT.route) {
-                AiChatScreen(viewModel = aiChatViewModel)
-            }
-            composable(PocketDeckTab.MINI_GAME.route) {
-                MiniGameScreen(viewModel = miniGameViewModel)
-            }
-            composable(PocketDeckTab.PROFILE.route) {
-                ProfileScreen(viewModel = profileViewModel)
-            }
-            composable(
-                route = ROUTE_WEB_VIEW,
-                arguments = listOf(
-                    navArgument("title") { type = NavType.StringType; defaultValue = "Web" },
-                    navArgument("url") { type = NavType.StringType; defaultValue = "https://en.m.wikipedia.org" }
-                )
-            ) { entry ->
-                val title = Uri.decode(entry.arguments?.getString("title").orEmpty())
-                val url = Uri.decode(entry.arguments?.getString("url").orEmpty())
-                WebViewScreen(
-                    title = title,
-                    initialUrl = url,
-                    onClose = { navController.popBackStack() }
-                )
-            }
+
+        activeWebsite?.let { site ->
+            WebViewScreen(
+                title = site.name,
+                initialUrl = site.url,
+                onClose = { activeWebsite = null }
+            )
         }
     }
 }

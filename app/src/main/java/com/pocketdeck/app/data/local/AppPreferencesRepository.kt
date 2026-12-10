@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.pocketdeck.app.BuildConfig
+import com.pocketdeck.app.data.model.AppTier
 import com.pocketdeck.app.data.model.AvatarBadge
 import com.pocketdeck.app.data.model.SavedWebsite
 import com.pocketdeck.app.data.model.ThemeMode
@@ -29,7 +30,7 @@ class AppPreferencesRepository(private val context: Context) {
     }
 
     private object Keys {
-        val WEBSITES_JSON = stringPreferencesKey("websites_json")
+        val WEBSITES_JSON = stringPreferencesKey("websites_json_v2")
         val HIGH_SCORE = intPreferencesKey("game_2048_high_score")
         val PROFILE_NAME = stringPreferencesKey("profile_name")
         val PROFILE_BIO = stringPreferencesKey("profile_bio")
@@ -44,33 +45,68 @@ class AppPreferencesRepository(private val context: Context) {
                 id = "starter_wikipedia",
                 name = "Wikipedia",
                 url = "https://en.m.wikipedia.org",
-                accentHex = 0xFF2563EB,
+                accentHex = 0xFF10B981,
+                tier = AppTier.FREE,
                 isStarter = true
             ),
             SavedWebsite(
                 id = "starter_bbc",
                 name = "BBC News",
                 url = "https://www.bbc.com/news",
-                accentHex = 0xFFDC2626,
+                accentHex = 0xFFEF4444,
+                tier = AppTier.FREE,
                 isStarter = true
             ),
             SavedWebsite(
                 id = "starter_mdn",
                 name = "MDN Docs",
                 url = "https://developer.mozilla.org",
-                accentHex = 0xFF059669,
+                accentHex = 0xFF3B82F6,
+                tier = AppTier.FREE,
+                isStarter = true
+            ),
+            SavedWebsite(
+                id = "starter_wolfram",
+                name = "WolframAlpha",
+                url = "https://www.wolframalpha.com",
+                accentHex = 0xFF8B5CF6,
+                tier = AppTier.PAID,
+                isStarter = true
+            ),
+            SavedWebsite(
+                id = "starter_github",
+                name = "GitHub",
+                url = "https://github.com",
+                accentHex = 0xFF6366F1,
+                tier = AppTier.PAID,
+                isStarter = true
+            ),
+            SavedWebsite(
+                id = "starter_devdocs",
+                name = "DevDocs",
+                url = "https://devdocs.io",
+                accentHex = 0xFF14B8A6,
+                tier = AppTier.PAID,
+                isStarter = true
+            ),
+            SavedWebsite(
+                id = "starter_figma",
+                name = "Figma",
+                url = "https://www.figma.com",
+                accentHex = 0xFFF59E0B,
+                tier = AppTier.PAID,
                 isStarter = true
             )
         )
 
         val WEBSITE_ACCENT_PALETTE = listOf(
-            0xFF2563EB,
-            0xFF059669,
-            0xFFD97706,
+            0xFF10B981,
             0xFF7C3AED,
-            0xFF0284C7,
-            0xFFDC2626,
-            0xFF0D9488
+            0xFF3B82F6,
+            0xFFF59E0B,
+            0xFF06B6D4,
+            0xFFEF4444,
+            0xFF14B8A6
         )
     }
 
@@ -94,8 +130,8 @@ class AppPreferencesRepository(private val context: Context) {
         } ?: AvatarBadge.COMPASS
 
         val theme = prefs[Keys.THEME_MODE]?.let { name ->
-            runCatching { ThemeMode.valueOf(name) }.getOrDefault(ThemeMode.SYSTEM)
-        } ?: ThemeMode.SYSTEM
+            runCatching { ThemeMode.valueOf(name) }.getOrDefault(ThemeMode.DARK)
+        } ?: ThemeMode.DARK
 
         UserProfile(
             name = prefs[Keys.PROFILE_NAME] ?: "Alex Rivera",
@@ -126,7 +162,7 @@ class AppPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun addWebsite(name: String, rawUrl: String) {
+    suspend fun addWebsite(name: String, rawUrl: String, tier: AppTier) {
         val normalizedUrl = normalizeUrl(rawUrl)
         val trimmedName = name.trim().ifBlank { normalizedUrl }
         context.dataStore.edit { prefs ->
@@ -140,6 +176,7 @@ class AppPreferencesRepository(private val context: Context) {
                 name = trimmedName,
                 url = normalizedUrl,
                 accentHex = accent,
+                tier = tier,
                 isStarter = false
             )
             prefs[Keys.WEBSITES_JSON] = json.encodeToString(updated)

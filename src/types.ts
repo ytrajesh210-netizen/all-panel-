@@ -2,6 +2,8 @@ export type TabKey = 'app_hub' | 'ai_chat' | 'mini_game' | 'profile';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
+export type AppTier = 'free' | 'paid';
+
 export type AvatarBadgeId = 'compass' | 'bolt' | 'terminal' | 'palette' | 'globe' | 'rocket';
 
 export interface SavedWebsite {
@@ -9,6 +11,7 @@ export interface SavedWebsite {
   name: string;
   url: string;
   accentColor: string;
+  tier: AppTier;
   isStarter: boolean;
 }
 
