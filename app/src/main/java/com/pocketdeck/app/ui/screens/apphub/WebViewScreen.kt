@@ -180,7 +180,7 @@ fun WebViewScreen(
                         ) {
                             super.onReceivedHttpError(view, request, errorResponse)
                             val status = errorResponse?.statusCode ?: 0
-                            if (isLiveShell && request?.isForMainFrame == true && status >= 500) {
+                            if (isLiveShell && request?.isForMainFrame == true && status >= 400) {
                                 onClose()
                             }
                         }

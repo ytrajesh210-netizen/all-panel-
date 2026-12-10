@@ -8,6 +8,7 @@ import com.pocketdeck.app.data.local.AppPreferencesRepository
 import com.pocketdeck.app.data.model.AvatarBadge
 import com.pocketdeck.app.data.model.ThemeMode
 import com.pocketdeck.app.data.model.UserProfile
+import com.pocketdeck.app.data.remote.RemoteCatalogService
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -15,7 +16,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class ProfileViewModel(
-    private val repository: AppPreferencesRepository
+    private val repository: AppPreferencesRepository,
+    private val remoteCatalogService: RemoteCatalogService
 ) : ViewModel() {
 
     val profile: StateFlow<UserProfile> = repository.profileFlow
@@ -78,10 +80,18 @@ class ProfileViewModel(
         }
     }
 
-    class Factory(private val repository: AppPreferencesRepository) : ViewModelProvider.Factory {
+    suspend fun checkLiveUrlReachable(url: String): Boolean {
+        repository.setRemoteServerUrl(url)
+        return remoteCatalogService.checkLiveAppReachable(url)
+    }
+
+    class Factory(
+        private val repository: AppPreferencesRepository,
+        private val remoteCatalogService: RemoteCatalogService
+    ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return ProfileViewModel(repository) as T
+            return ProfileViewModel(repository, remoteCatalogService) as T
         }
     }
 }

@@ -41,7 +41,10 @@ export default function App() {
   const syncCatalogFromServer = useCallback(async () => {
     setIsSyncingHub(true);
     try {
-      const res = await fetch('/api/hub-apps', { cache: 'no-store' });
+      let res = await fetch('/api/hub-apps', { cache: 'no-store' }).catch(() => null);
+      if (!res || !res.ok || !(res.headers.get('content-type') || '').includes('application/json')) {
+        res = await fetch('./hub-apps.json', { cache: 'no-store' });
+      }
       if (!res.ok) return;
       const data = (await res.json()) as { apps?: SavedWebsite[] };
       if (!Array.isArray(data.apps) || data.apps.length === 0) return;

@@ -16,60 +16,123 @@ class RemoteCatalogService {
         ignoreUnknownKeys = true
     }
 
+    suspend fun checkLiveAppReachable(baseUrl: String): Boolean = withContext(Dispatchers.IO) {
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        if (cleanBase.isBlank() || cleanBase.endsWith(".json", ignoreCase = true)) {
+            return@withContext false
+        }
+
+        val candidates = listOf("$cleanBase/api/hub-apps", "$cleanBase/hub-apps.json")
+        for (urlStr in candidates) {
+            if (isValidCatalogEndpoint(urlStr)) {
+                return@withContext true
+            }
+        }
+        false
+    }
+
     suspend fun fetchHubApps(baseUrl: String): Result<List<SavedWebsite>> = withContext(Dispatchers.IO) {
         val cleanBase = baseUrl.trim().trimEnd('/')
         if (cleanBase.isBlank()) {
             return@withContext Result.failure(IllegalArgumentException("Server URL is blank"))
         }
 
-        try {
-            val endpoint = URL("$cleanBase/api/hub-apps")
+        val candidates = if (cleanBase.endsWith(".json", ignoreCase = true)) {
+            listOf(cleanBase)
+        } else {
+            listOf("$cleanBase/api/hub-apps", "$cleanBase/hub-apps.json")
+        }
+
+        var lastError: Exception? = null
+        for (urlStr in candidates) {
+            try {
+                val result = fetchCatalogFromUrl(urlStr)
+                if (result.isSuccess) {
+                    return@withContext result
+                }
+                lastError = result.exceptionOrNull() as? Exception
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+
+        Result.failure(
+            lastError ?: IOException("Unable to reach remote catalog")
+        )
+    }
+
+    private fun isValidCatalogEndpoint(urlStr: String): Boolean {
+        return try {
+            val endpoint = URL(urlStr)
             val connection = (endpoint.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 8_000
-                readTimeout = 10_000
+                connectTimeout = 5_000
+                readTimeout = 5_000
                 useCaches = false
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("Cache-Control", "no-cache")
             }
-
             try {
-                val statusCode = connection.responseCode
-                if (statusCode !in 200..299) {
-                    return@withContext Result.failure(
-                        IOException("Catalog sync failed (HTTP $statusCode)")
-                    )
+                if (connection.responseCode !in 200..299) {
+                    return false
                 }
-
-                val rawBody = connection.inputStream.bufferedReader().use { it.readText() }
-                val payload = json.decodeFromString<RemoteCatalogResponse>(rawBody)
-                val mapped = payload.apps.mapNotNull { dto ->
-                    val cleanUrl = dto.url.trim()
-                    val cleanName = dto.name.trim()
-                    if (dto.id.isBlank() || cleanUrl.isBlank() || cleanName.isBlank()) {
-                        null
-                    } else {
-                        SavedWebsite(
-                            id = dto.id.trim(),
-                            name = cleanName,
-                            url = normalizeUrl(cleanUrl),
-                            accentHex = parseHexColor(dto.accentColor),
-                            tier = if (dto.tier.equals("paid", ignoreCase = true)) AppTier.PAID else AppTier.FREE,
-                            isStarter = true
-                        )
-                    }
-                }
-
-                if (mapped.isEmpty()) {
-                    return@withContext Result.failure(IOException("Remote catalog is empty"))
-                }
-
-                Result.success(mapped)
+                val body = connection.inputStream.bufferedReader().use { it.readText() }
+                body.trimStart().startsWith("{") && body.contains("\"apps\"")
             } finally {
                 connection.disconnect()
             }
-        } catch (e: Exception) {
-            Result.failure(IOException(e.message ?: "Unable to reach remote catalog", e))
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun fetchCatalogFromUrl(urlStr: String): Result<List<SavedWebsite>> {
+        val endpoint = URL(urlStr)
+        val connection = (endpoint.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 8_000
+            readTimeout = 10_000
+            useCaches = false
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Cache-Control", "no-cache")
+        }
+
+        return try {
+            val statusCode = connection.responseCode
+            if (statusCode !in 200..299) {
+                return Result.failure(IOException("Catalog sync failed (HTTP $statusCode)"))
+            }
+
+            val rawBody = connection.inputStream.bufferedReader().use { it.readText() }
+            if (!rawBody.trimStart().startsWith("{")) {
+                return Result.failure(IOException("Unexpected non-JSON catalog response"))
+            }
+
+            val payload = json.decodeFromString<RemoteCatalogResponse>(rawBody)
+            val mapped = payload.apps.mapNotNull { dto ->
+                val cleanUrl = dto.url.trim()
+                val cleanName = dto.name.trim()
+                if (dto.id.isBlank() || cleanUrl.isBlank() || cleanName.isBlank()) {
+                    null
+                } else {
+                    SavedWebsite(
+                        id = dto.id.trim(),
+                        name = cleanName,
+                        url = normalizeUrl(cleanUrl),
+                        accentHex = parseHexColor(dto.accentColor),
+                        tier = if (dto.tier.equals("paid", ignoreCase = true)) AppTier.PAID else AppTier.FREE,
+                        isStarter = true
+                    )
+                }
+            }
+
+            if (mapped.isEmpty()) {
+                Result.failure(IOException("Remote catalog is empty"))
+            } else {
+                Result.success(mapped)
+            }
+        } finally {
+            connection.disconnect()
         }
     }
 

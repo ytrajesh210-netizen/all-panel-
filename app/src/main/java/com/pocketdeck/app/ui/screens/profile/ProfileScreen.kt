@@ -237,8 +237,16 @@ fun ProfileScreen(
                         Button(
                             onClick = {
                                 val target = serverUrlInput.trim().ifBlank { remoteServerUrl }
-                                viewModel.saveRemoteServerUrl(target)
-                                onOpenLiveCloud(target)
+                                coroutineScope.launch {
+                                    val ok = viewModel.checkLiveUrlReachable(target)
+                                    if (ok) {
+                                        onOpenLiveCloud(target)
+                                    } else {
+                                        snackbarHostState.showSnackbar(
+                                            "Live server unreachable (404). Click Share/Publish in AI Studio first."
+                                        )
+                                    }
+                                }
                             },
                             modifier = Modifier.weight(1f)
                         ) {

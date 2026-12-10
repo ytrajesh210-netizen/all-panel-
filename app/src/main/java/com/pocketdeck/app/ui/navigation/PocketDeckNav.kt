@@ -69,7 +69,7 @@ fun PocketDeckNavHost(
         val autoLaunchLive = repository.autoLiveCloudFlow.first()
         if (autoLaunchLive) {
             val liveUrl = repository.resolveRemoteServerUrl()
-            if (liveUrl.isNotBlank()) {
+            if (liveUrl.isNotBlank() && remoteCatalogService.checkLiveAppReachable(liveUrl)) {
                 liveCloudUrl = liveUrl
             }
         }
@@ -85,7 +85,7 @@ fun PocketDeckNavHost(
         factory = MiniGameViewModel.Factory(repository)
     )
     val profileViewModel: ProfileViewModel = viewModel(
-        factory = ProfileViewModel.Factory(repository)
+        factory = ProfileViewModel.Factory(repository, remoteCatalogService)
     )
 
     Box(modifier = Modifier.fillMaxSize()) {

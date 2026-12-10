@@ -29,11 +29,18 @@ class AppHubViewModel(
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
+    private val _syncNotice = MutableStateFlow<String?>(null)
+    val syncNotice: StateFlow<String?> = _syncNotice.asStateFlow()
+
     init {
-        refreshCatalog()
+        refreshCatalog(userInitiated = false)
     }
 
-    fun refreshCatalog() {
+    fun clearSyncNotice() {
+        _syncNotice.value = null
+    }
+
+    fun refreshCatalog(userInitiated: Boolean = true) {
         if (_isSyncing.value) return
         viewModelScope.launch {
             _isSyncing.value = true
@@ -42,6 +49,14 @@ class AppHubViewModel(
                 remoteCatalogService.fetchHubApps(baseUrl)
                     .onSuccess { remoteApps ->
                         repository.syncRemoteCatalog(remoteApps)
+                        if (userInitiated) {
+                            _syncNotice.value = "Synced ${remoteApps.size} apps from cloud"
+                        }
+                    }
+                    .onFailure {
+                        if (userInitiated) {
+                            _syncNotice.value = "Cloud URL not live yet (404). Tap Share/Publish in AI Studio."
+                        }
                     }
             } finally {
                 _isSyncing.value = false
@@ -65,7 +80,7 @@ class AppHubViewModel(
     fun restoreStarters() {
         viewModelScope.launch {
             repository.restoreStarterWebsites()
-            refreshCatalog()
+            refreshCatalog(userInitiated = false)
         }
     }
 
