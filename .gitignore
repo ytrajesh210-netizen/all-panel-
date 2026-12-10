@@ -11,4 +11,6 @@ app/build/
 local.properties
 .idea/
 *.iml
+public/assets/aistudio/
+
 

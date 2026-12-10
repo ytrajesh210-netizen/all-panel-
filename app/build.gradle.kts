@@ -23,7 +23,7 @@ val geminiApiKey: String = (
 val remoteHubUrl: String = (
     localProps.getProperty("REMOTE_HUB_URL")
         ?: System.getenv("REMOTE_HUB_URL")
-        ?: "https://ais-pre-pluohon3j3dgotqfswvysh-604374257423.asia-southeast1.run.app"
+        ?: "https://ytrajesh210-netizen.github.io/all-panel-"
 ).trim().trimEnd('/').replace("\"", "\\\"")
 
 android {
