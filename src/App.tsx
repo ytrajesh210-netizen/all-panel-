@@ -135,8 +135,8 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F6F7FB] dark:bg-[#0A0C10] text-slate-900 dark:text-slate-100">
-      <div className="max-w-7xl mx-auto lg:px-6 lg:py-6 h-[100dvh] flex flex-col">
+    <div className="h-full w-full bg-[#F6F7FB] dark:bg-[#0A0C10] text-slate-900 dark:text-slate-100 overflow-hidden">
+      <div className="max-w-7xl mx-auto lg:px-6 lg:py-6 h-full flex flex-col">
         <header className="hidden lg:flex items-center justify-between gap-8 pb-4 shrink-0">
           <span className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
             Mexi
@@ -166,8 +166,8 @@ export default function App() {
           </a>
         </header>
 
-        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[430px_1fr] lg:gap-6">
-          <section className="flex flex-col h-full min-h-0 bg-[#F6F7FB] dark:bg-[#0A0C10] lg:rounded-3xl lg:border lg:border-slate-200/90 lg:dark:border-[#282E3D] lg:overflow-hidden lg:shadow-sm">
+        <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[430px_1fr] lg:grid-rows-[minmax(0,1fr)] lg:gap-6">
+          <section className="flex-1 flex flex-col h-full min-h-0 bg-[#F6F7FB] dark:bg-[#0A0C10] lg:rounded-3xl lg:border lg:border-slate-200/90 lg:dark:border-[#282E3D] lg:overflow-hidden lg:shadow-sm">
             {!isAndroidShell && (
               <div className="lg:hidden h-12 px-4 border-b border-slate-200/80 dark:border-[#282E3D] bg-white/90 dark:bg-[#14171F]/90 backdrop-blur-md flex items-center justify-between shrink-0">
                 <span className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100">
@@ -184,7 +184,7 @@ export default function App() {
               </div>
             )}
 
-            <main className="flex-1 min-h-0 overflow-hidden">
+            <main className="flex-1 min-h-0 overflow-hidden flex flex-col">
               {activeTab === 'app_hub' && (
                 <AppHubView
                   websites={websites}
