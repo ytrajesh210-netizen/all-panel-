@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -67,12 +68,15 @@ fun WebViewScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     isLiveShell: Boolean = false,
+    isVisible: Boolean = true,
+    onPageReady: (() -> Unit)? = null,
     onOpenExternalSite: ((name: String, url: String) -> Unit)? = null
 ) {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var loadProgress by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(true) }
     var canWebViewGoBack by remember { mutableStateOf(false) }
+    var hasReportedReady by remember { mutableStateOf(false) }
 
     val handleBackNavigation: () -> Unit = {
         val webView = webViewRef
@@ -83,7 +87,7 @@ fun WebViewScreen(
         }
     }
 
-    BackHandler(enabled = !isLiveShell || canWebViewGoBack) {
+    BackHandler(enabled = !isLiveShell || (isVisible && canWebViewGoBack)) {
         handleBackNavigation()
     }
 
@@ -96,7 +100,13 @@ fun WebViewScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(if (isLiveShell) Color(0xFF0A0C10) else MaterialTheme.colorScheme.background)
+            .then(
+                if (isVisible) {
+                    Modifier.background(if (isLiveShell) Color(0xFF0A0C10) else MaterialTheme.colorScheme.background)
+                } else {
+                    Modifier
+                }
+            )
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
         AndroidView(
@@ -107,6 +117,7 @@ fun WebViewScreen(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
+                    visibility = if (isVisible) View.VISIBLE else View.INVISIBLE
                     setBackgroundColor(0xFF0A0C10.toInt())
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
@@ -151,9 +162,21 @@ fun WebViewScreen(
                             canWebViewGoBack = view?.canGoBack() == true
                         }
 
+                        override fun onPageCommitVisible(view: WebView?, url: String?) {
+                            super.onPageCommitVisible(view, url)
+                            if (!hasReportedReady && !url.isNullOrBlank() && url != "about:blank") {
+                                hasReportedReady = true
+                                onPageReady?.invoke()
+                            }
+                        }
+
                         override fun onPageFinished(view: WebView?, url: String?) {
                             isLoading = false
                             canWebViewGoBack = view?.canGoBack() == true
+                            if (!hasReportedReady && !url.isNullOrBlank() && url != "about:blank") {
+                                hasReportedReady = true
+                                onPageReady?.invoke()
+                            }
                         }
 
                         override fun doUpdateVisitedHistory(
@@ -171,7 +194,7 @@ fun WebViewScreen(
                             error: WebResourceError?
                         ) {
                             super.onReceivedError(view, request, error)
-                            if (isLiveShell && request?.isForMainFrame == true) {
+                            if (isLiveShell && !hasReportedReady && request?.isForMainFrame == true) {
                                 onClose()
                             }
                         }
@@ -183,7 +206,7 @@ fun WebViewScreen(
                         ) {
                             super.onReceivedHttpError(view, request, errorResponse)
                             val status = errorResponse?.statusCode ?: 0
-                            if (isLiveShell && request?.isForMainFrame == true && status >= 400) {
+                            if (isLiveShell && !hasReportedReady && request?.isForMainFrame == true && status >= 400) {
                                 onClose()
                             }
                         }
@@ -202,11 +225,15 @@ fun WebViewScreen(
             },
             update = { view ->
                 webViewRef = view
+                val targetVisibility = if (isVisible) View.VISIBLE else View.INVISIBLE
+                if (view.visibility != targetVisibility) {
+                    view.visibility = targetVisibility
+                }
             }
         )
 
         // Left & right side-edge swipe fallback so swiping inward always returns to App Hub
-        if (!isLiveShell || canWebViewGoBack) {
+        if (!isLiveShell || (isVisible && canWebViewGoBack)) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)

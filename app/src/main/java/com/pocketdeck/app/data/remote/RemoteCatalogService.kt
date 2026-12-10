@@ -22,7 +22,11 @@ class RemoteCatalogService {
             return@withContext false
         }
 
-        val candidates = listOf("$cleanBase/api/hub-apps", "$cleanBase/hub-apps.json")
+        val candidates = if (cleanBase.contains("github.io", ignoreCase = true)) {
+            listOf("$cleanBase/hub-apps.json", "$cleanBase/api/hub-apps")
+        } else {
+            listOf("$cleanBase/api/hub-apps", "$cleanBase/hub-apps.json")
+        }
         for (urlStr in candidates) {
             if (isValidCatalogEndpoint(urlStr)) {
                 return@withContext true
@@ -39,6 +43,8 @@ class RemoteCatalogService {
 
         val candidates = if (cleanBase.endsWith(".json", ignoreCase = true)) {
             listOf(cleanBase)
+        } else if (cleanBase.contains("github.io", ignoreCase = true)) {
+            listOf("$cleanBase/hub-apps.json", "$cleanBase/api/hub-apps")
         } else {
             listOf("$cleanBase/api/hub-apps", "$cleanBase/hub-apps.json")
         }

@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -64,19 +65,19 @@ fun PocketDeckNavHost(
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    var bootResolved by remember { mutableStateOf(false) }
     var liveCloudUrl by remember { mutableStateOf<String?>(null) }
+    var isLiveShellReady by remember { mutableStateOf(false) }
     var activeWebsite by remember { mutableStateOf<SavedWebsite?>(null) }
 
     LaunchedEffect(Unit) {
         val autoLaunchLive = repository.autoLiveCloudFlow.first()
         if (autoLaunchLive) {
-            val liveUrl = repository.resolveRemoteServerUrl()
+            val liveUrl = repository.resolveLiveWebUrl()
             if (liveUrl.isNotBlank()) {
+                isLiveShellReady = false
                 liveCloudUrl = liveUrl
             }
         }
-        bootResolved = true
     }
 
     val appHubViewModel: AppHubViewModel = viewModel(
@@ -97,89 +98,100 @@ fun PocketDeckNavHost(
             .fillMaxSize()
             .background(Color(0xFF0A0C10))
     ) {
-        if (bootResolved) {
-            Scaffold(
-                bottomBar = {
-                    NavigationBar {
-                        PocketDeckTab.entries.forEach { tab ->
-                            NavigationBarItem(
-                                selected = currentRoute == tab.route,
-                                onClick = {
-                                    navController.navigate(tab.route) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
-                                            saveState = true
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
+        liveCloudUrl?.let { cloudUrl ->
+            WebViewScreen(
+                title = "Mexi",
+                initialUrl = cloudUrl,
+                isLiveShell = true,
+                isVisible = isLiveShellReady,
+                modifier = Modifier.zIndex(if (isLiveShellReady) 2f else 0f),
+                onPageReady = {
+                    isLiveShellReady = true
+                },
+                onOpenExternalSite = { siteName, siteUrl ->
+                    activeWebsite = SavedWebsite(
+                        id = "live_${siteUrl.hashCode()}",
+                        name = siteName,
+                        url = siteUrl,
+                        accentHex = 0xFF7C3AED
+                    )
+                },
+                onClose = {
+                    isLiveShellReady = false
+                    liveCloudUrl = null
+                }
+            )
+        }
+
+        Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(1f),
+            bottomBar = {
+                NavigationBar {
+                    PocketDeckTab.entries.forEach { tab ->
+                        NavigationBarItem(
+                            selected = currentRoute == tab.route,
+                            onClick = {
+                                navController.navigate(tab.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
                                     }
-                                },
-                                icon = {
-                                    Icon(
-                                        imageVector = tab.icon,
-                                        contentDescription = tab.label
-                                    )
-                                },
-                                label = { Text(tab.label) }
-                            )
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            icon = {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tab.label
+                                )
+                            },
+                            label = { Text(tab.label) }
+                        )
+                    }
+                }
+            }
+        ) { innerPadding ->
+            NavHost(
+                navController = navController,
+                startDestination = PocketDeckTab.APP_HUB.route,
+                modifier = Modifier.padding(innerPadding)
+            ) {
+                composable(PocketDeckTab.APP_HUB.route) {
+                    AppHubScreen(
+                        viewModel = appHubViewModel,
+                        onOpenWebsite = { site ->
+                            activeWebsite = site
                         }
-                    }
+                    )
                 }
-            ) { innerPadding ->
-                NavHost(
-                    navController = navController,
-                    startDestination = PocketDeckTab.APP_HUB.route,
-                    modifier = Modifier.padding(innerPadding)
-                ) {
-                    composable(PocketDeckTab.APP_HUB.route) {
-                        AppHubScreen(
-                            viewModel = appHubViewModel,
-                            onOpenWebsite = { site ->
-                                activeWebsite = site
-                            }
-                        )
-                    }
-                    composable(PocketDeckTab.AI_CHAT.route) {
-                        AiChatScreen(viewModel = aiChatViewModel)
-                    }
-                    composable(PocketDeckTab.MINI_GAME.route) {
-                        MiniGameScreen(viewModel = miniGameViewModel)
-                    }
-                    composable(PocketDeckTab.PROFILE.route) {
-                        ProfileScreen(
-                            viewModel = profileViewModel,
-                            onOpenLiveCloud = { url ->
-                                liveCloudUrl = url
-                            }
-                        )
-                    }
+                composable(PocketDeckTab.AI_CHAT.route) {
+                    AiChatScreen(viewModel = aiChatViewModel)
+                }
+                composable(PocketDeckTab.MINI_GAME.route) {
+                    MiniGameScreen(viewModel = miniGameViewModel)
+                }
+                composable(PocketDeckTab.PROFILE.route) {
+                    ProfileScreen(
+                        viewModel = profileViewModel,
+                        onOpenLiveCloud = { url ->
+                            isLiveShellReady = false
+                            liveCloudUrl = url
+                        }
+                    )
                 }
             }
+        }
 
-            liveCloudUrl?.let { cloudUrl ->
-                WebViewScreen(
-                    title = "Mexi",
-                    initialUrl = cloudUrl,
-                    isLiveShell = true,
-                    onOpenExternalSite = { siteName, siteUrl ->
-                        activeWebsite = SavedWebsite(
-                            id = "live_${siteUrl.hashCode()}",
-                            name = siteName,
-                            url = siteUrl,
-                            accentHex = 0xFF7C3AED
-                        )
-                    },
-                    onClose = { liveCloudUrl = null }
-                )
-            }
-
-            activeWebsite?.let { site ->
-                WebViewScreen(
-                    title = site.name,
-                    initialUrl = site.url,
-                    isLiveShell = false,
-                    onClose = { activeWebsite = null }
-                )
-            }
+        activeWebsite?.let { site ->
+            WebViewScreen(
+                title = site.name,
+                initialUrl = site.url,
+                isLiveShell = false,
+                modifier = Modifier.zIndex(3f),
+                onClose = { activeWebsite = null }
+            )
         }
     }
 }

@@ -154,11 +154,28 @@ class AppPreferencesRepository(private val context: Context) {
 
     val remoteServerUrlFlow: Flow<String> = context.dataStore.data.map { prefs ->
         val saved = prefs[Keys.REMOTE_SERVER_URL]?.trim().orEmpty()
-        saved.ifBlank { BuildConfig.REMOTE_HUB_URL }.trimEnd('/')
+        val isLegacyPreview = saved.contains("ais-pre-", ignoreCase = true) ||
+            saved.contains("ais-dev-", ignoreCase = true)
+        val effective = if (saved.isBlank() || isLegacyPreview) {
+            BuildConfig.REMOTE_HUB_URL
+        } else {
+            saved
+        }
+        effective.trimEnd('/')
     }
 
     suspend fun resolveRemoteServerUrl(): String {
         return remoteServerUrlFlow.first()
+    }
+
+    suspend fun resolveLiveWebUrl(): String {
+        val base = resolveRemoteServerUrl()
+        if (base.isBlank()) return ""
+        return if (base.contains("github.io", ignoreCase = true) && !base.endsWith(".html", ignoreCase = true)) {
+            "$base/"
+        } else {
+            base
+        }
     }
 
     suspend fun setAutoLiveCloud(enabled: Boolean) {

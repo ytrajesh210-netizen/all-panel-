@@ -39,7 +39,10 @@ export default function App() {
 
   const syncCatalogFromServer = useCallback(async () => {
     try {
-      let res = await fetch('/api/hub-apps', { cache: 'no-store' }).catch(() => null);
+      const isStaticHost = window.location.hostname.endsWith('github.io');
+      let res = isStaticHost
+        ? null
+        : await fetch('/api/hub-apps', { cache: 'no-store' }).catch(() => null);
       if (!res || !res.ok || !(res.headers.get('content-type') || '').includes('application/json')) {
         res = await fetch('./hub-apps.json', { cache: 'no-store' });
       }
