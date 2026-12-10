@@ -268,6 +268,18 @@ async function startServer() {
     }
   });
 
+  app.get('/api/hub-apps', (_req, res) => {
+    const catalogPath = path.join(ROOT_DIR, 'hub-apps.json');
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const raw = fs.readFileSync(catalogPath, 'utf8');
+      const parsed = JSON.parse(raw);
+      res.json(parsed);
+    } catch {
+      res.status(500).json({ error: 'Failed to load hub-apps catalog.' });
+    }
+  });
+
   app.get('/api/android-files', (_req, res) => {
     const paths = collectAndroidFilePaths();
     const files: AndroidFileEntry[] = paths.map((relPath) => {
@@ -309,8 +321,15 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.join(ROOT_DIR, 'dist');
-    app.use(express.static(distDir));
+    app.use(express.static(distDir, {
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('index.html')) {
+          res.setHeader('Cache-Control', 'no-store');
+        }
+      },
+    }));
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

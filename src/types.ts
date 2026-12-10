@@ -36,3 +36,13 @@ export interface AndroidFileEntry {
   size: number;
   content: string | null;
 }
+
+declare global {
+  interface Window {
+    MexiNative?: {
+      openWebsite: (name: string, url: string) => void;
+      closeLiveShell: () => void;
+    };
+  }
+}
+

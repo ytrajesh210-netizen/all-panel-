@@ -18,6 +18,7 @@ class MainActivity : ComponentActivity() {
         val app = application as PocketDeckApplication
         val repository = app.preferencesRepository
         val geminiService = app.geminiChatService
+        val remoteCatalogService = app.remoteCatalogService
 
         setContent {
             val profile by repository.profileFlow.collectAsStateWithLifecycle(
@@ -26,7 +27,8 @@ class MainActivity : ComponentActivity() {
             PocketDeckTheme(themeMode = profile.themeMode) {
                 PocketDeckNavHost(
                     repository = repository,
-                    geminiService = geminiService
+                    geminiService = geminiService,
+                    remoteCatalogService = remoteCatalogService
                 )
             }
         }

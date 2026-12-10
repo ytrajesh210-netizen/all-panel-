@@ -20,6 +20,12 @@ val geminiApiKey: String = (
         ?: ""
 ).replace("\"", "\\\"")
 
+val remoteHubUrl: String = (
+    localProps.getProperty("REMOTE_HUB_URL")
+        ?: System.getenv("REMOTE_HUB_URL")
+        ?: "https://ais-pre-pluohon3j3dgotqfswvysh-604374257423.asia-southeast1.run.app"
+).trim().trimEnd('/').replace("\"", "\\\"")
+
 android {
     namespace = "com.pocketdeck.app"
     compileSdk = 35
@@ -36,6 +42,7 @@ android {
             useSupportLibrary = true
         }
         buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
+        buildConfigField("String", "REMOTE_HUB_URL", "\"$remoteHubUrl\"")
     }
 
     buildTypes {

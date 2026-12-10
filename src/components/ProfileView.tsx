@@ -211,6 +211,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </button>
         </div>
       </form>
+
+      {typeof window !== 'undefined' && window.MexiNative?.closeLiveShell && (
+        <div className="rounded-3xl bg-white dark:bg-[#171E2C] border border-slate-200/80 dark:border-slate-800 p-4 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+              Live Cloud Mode Active
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              Updates sync automatically. Tap to view built-in offline settings.
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => window.MexiNative?.closeLiveShell()}
+            className="min-h-[38px] px-3 rounded-xl bg-slate-100 dark:bg-[#0F141E] text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Offline Mode
+          </button>
+        </div>
+      )}
     </div>
   );
 };

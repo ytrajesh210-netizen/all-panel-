@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +31,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -38,6 +40,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -63,20 +66,28 @@ import kotlinx.coroutines.launch
 @Composable
 fun ProfileScreen(
     viewModel: ProfileViewModel,
+    onOpenLiveCloud: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val profile by viewModel.profile.collectAsStateWithLifecycle()
     val savedAppsCount by viewModel.savedAppsCount.collectAsStateWithLifecycle()
     val highScore by viewModel.highScore.collectAsStateWithLifecycle()
+    val autoLiveCloud by viewModel.autoLiveCloud.collectAsStateWithLifecycle()
+    val remoteServerUrl by viewModel.remoteServerUrl.collectAsStateWithLifecycle()
 
     var nameInput by remember { mutableStateOf(profile.name) }
     var bioInput by remember { mutableStateOf(profile.bio) }
     var selectedBadge by remember { mutableStateOf(profile.avatarBadge) }
+    var serverUrlInput by remember { mutableStateOf(remoteServerUrl) }
 
     LaunchedEffect(profile) {
         nameInput = profile.name
         bioInput = profile.bio
         selectedBadge = profile.avatarBadge
+    }
+
+    LaunchedEffect(remoteServerUrl) {
+        serverUrlInput = remoteServerUrl
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -164,6 +175,83 @@ fun ProfileScreen(
                     value = highScore.toString(),
                     modifier = Modifier.weight(1f)
                 )
+            }
+
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Live Cloud Updates",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = "Apps Hub syncs automatically on launch. Enable Live Cloud Mode to load all UI updates directly without reinstalling the APK.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Auto-Open Live UI on Launch",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = autoLiveCloud,
+                            onCheckedChange = { viewModel.setAutoLiveCloud(it) }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = serverUrlInput,
+                        onValueChange = { serverUrlInput = it },
+                        label = { Text("Cloud App URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.saveRemoteServerUrl(serverUrlInput)
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("Cloud URL saved")
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Save URL")
+                        }
+                        Button(
+                            onClick = {
+                                val target = serverUrlInput.trim().ifBlank { remoteServerUrl }
+                                viewModel.saveRemoteServerUrl(target)
+                                onOpenLiveCloud(target)
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Public,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Open Live")
+                        }
+                    }
+                }
             }
 
             Card(

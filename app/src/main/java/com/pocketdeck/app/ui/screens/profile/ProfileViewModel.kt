@@ -3,6 +3,7 @@ package com.pocketdeck.app.ui.screens.profile
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.pocketdeck.app.BuildConfig
 import com.pocketdeck.app.data.local.AppPreferencesRepository
 import com.pocketdeck.app.data.model.AvatarBadge
 import com.pocketdeck.app.data.model.ThemeMode
@@ -39,6 +40,20 @@ class ProfileViewModel(
             initialValue = 0
         )
 
+    val autoLiveCloud: StateFlow<Boolean> = repository.autoLiveCloudFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = true
+        )
+
+    val remoteServerUrl: StateFlow<String> = repository.remoteServerUrlFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = BuildConfig.REMOTE_HUB_URL
+        )
+
     fun saveProfile(name: String, bio: String, badge: AvatarBadge) {
         viewModelScope.launch {
             repository.updateProfile(name = name, bio = bio, badge = badge)
@@ -48,6 +63,18 @@ class ProfileViewModel(
     fun setThemeMode(themeMode: ThemeMode) {
         viewModelScope.launch {
             repository.updateThemeMode(themeMode)
+        }
+    }
+
+    fun setAutoLiveCloud(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setAutoLiveCloud(enabled)
+        }
+    }
+
+    fun saveRemoteServerUrl(url: String) {
+        viewModelScope.launch {
+            repository.setRemoteServerUrl(url)
         }
     }
 

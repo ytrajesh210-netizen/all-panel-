@@ -3,6 +3,7 @@ import {
   ChevronLeft,
   ExternalLink,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   Trash2,
@@ -13,6 +14,8 @@ import { extractDomainLabel } from '../utils/storage';
 
 interface AppHubViewProps {
   websites: SavedWebsite[];
+  isSyncing?: boolean;
+  onSyncCatalog?: () => void;
   onAddWebsite: (name: string, url: string, tier: AppTier) => void;
   onRemoveWebsite: (id: string) => void;
   onRestoreStarters: () => void;
@@ -20,6 +23,8 @@ interface AppHubViewProps {
 
 export const AppHubView: React.FC<AppHubViewProps> = ({
   websites,
+  isSyncing = false,
+  onSyncCatalog,
   onAddWebsite,
   onRemoveWebsite,
   onRestoreStarters,
@@ -81,6 +86,10 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
 
   const handleOpenSite = (site: SavedWebsite) => {
     setMenuOpenId(null);
+    if (window.MexiNative?.openWebsite) {
+      window.MexiNative.openWebsite(site.name, site.url);
+      return;
+    }
     setWebLoading(true);
     if (!pushedHistoryRef.current) {
       window.history.pushState({ mexiWebView: site.id }, '');
@@ -210,6 +219,18 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
               title="Restore starter apps"
             >
               <RotateCcw className="w-4 h-4" />
+            </button>
+          )}
+          {onSyncCatalog && (
+            <button
+              type="button"
+              onClick={onSyncCatalog}
+              disabled={isSyncing}
+              className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-60"
+              aria-label="Sync latest apps"
+              title="Sync latest apps"
+            >
+              <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
             </button>
           )}
           <button

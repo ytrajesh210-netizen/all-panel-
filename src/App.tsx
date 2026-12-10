@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Code2, Grid2x2, LayoutGrid, MessageSquareMore, UserRound, X } from 'lucide-react';
 import { AppHubView } from './components/AppHubView';
 import { AiChatView } from './components/AiChatView';
@@ -35,6 +35,43 @@ export default function App() {
   const [highScore, setHighScore] = useState<number>(() => loadHighScore());
   const [profile, setProfile] = useState<UserProfile>(() => loadProfile());
   const [mobileCodeOpen, setMobileCodeOpen] = useState(false);
+  const [isSyncingHub, setIsSyncingHub] = useState(false);
+  const isAndroidShell = typeof window !== 'undefined' && Boolean(window.MexiNative);
+
+  const syncCatalogFromServer = useCallback(async () => {
+    setIsSyncingHub(true);
+    try {
+      const res = await fetch('/api/hub-apps', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as { apps?: SavedWebsite[] };
+      if (!Array.isArray(data.apps) || data.apps.length === 0) return;
+
+      const remoteStarters: SavedWebsite[] = data.apps.map((item) => ({
+        id: item.id,
+        name: item.name,
+        url: normalizeWebsiteUrl(item.url),
+        accentColor: item.accentColor || '#7C3AED',
+        tier: item.tier === 'paid' ? 'paid' : 'free',
+        isStarter: true,
+      }));
+      const remoteIds = new Set(remoteStarters.map((app) => app.id));
+
+      setWebsites((prev) => {
+        const customApps = prev.filter((site) => !site.isStarter && !remoteIds.has(site.id));
+        const merged = [...remoteStarters, ...customApps];
+        saveWebsites(merged);
+        return merged;
+      });
+    } catch {
+      // Keep cached local apps when offline
+    } finally {
+      setIsSyncingHub(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    syncCatalogFromServer();
+  }, [syncCatalogFromServer]);
 
   useEffect(() => {
     const applyTheme = () => {
@@ -128,24 +165,28 @@ export default function App() {
 
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[430px_1fr] lg:gap-6">
           <section className="flex flex-col h-full min-h-0 bg-[#F6F7FB] dark:bg-[#0A0C10] lg:rounded-3xl lg:border lg:border-slate-200/90 lg:dark:border-[#282E3D] lg:overflow-hidden lg:shadow-sm">
-            <div className="lg:hidden h-12 px-4 border-b border-slate-200/80 dark:border-[#282E3D] bg-white/90 dark:bg-[#14171F]/90 backdrop-blur-md flex items-center justify-between shrink-0">
-              <span className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100">
-                Mexi
-              </span>
-              <button
-                type="button"
-                onClick={() => setMobileCodeOpen(true)}
-                className="min-h-[38px] px-3 rounded-xl bg-slate-100 dark:bg-[#1B202B] text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-              >
-                <Code2 className="w-3.5 h-3.5" />
-                Android Code
-              </button>
-            </div>
+            {!isAndroidShell && (
+              <div className="lg:hidden h-12 px-4 border-b border-slate-200/80 dark:border-[#282E3D] bg-white/90 dark:bg-[#14171F]/90 backdrop-blur-md flex items-center justify-between shrink-0">
+                <span className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                  Mexi
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMobileCodeOpen(true)}
+                  className="min-h-[38px] px-3 rounded-xl bg-slate-100 dark:bg-[#1B202B] text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Code2 className="w-3.5 h-3.5" />
+                  Android Code
+                </button>
+              </div>
+            )}
 
             <main className="flex-1 min-h-0 overflow-hidden">
               {activeTab === 'app_hub' && (
                 <AppHubView
                   websites={websites}
+                  isSyncing={isSyncingHub}
+                  onSyncCatalog={syncCatalogFromServer}
                   onAddWebsite={handleAddWebsite}
                   onRemoveWebsite={handleRemoveWebsite}
                   onRestoreStarters={handleRestoreStarters}

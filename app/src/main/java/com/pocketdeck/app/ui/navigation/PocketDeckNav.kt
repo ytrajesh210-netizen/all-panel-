@@ -14,6 +14,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +30,7 @@ import androidx.navigation.compose.rememberNavController
 import com.pocketdeck.app.data.local.AppPreferencesRepository
 import com.pocketdeck.app.data.model.SavedWebsite
 import com.pocketdeck.app.data.remote.GeminiChatService
+import com.pocketdeck.app.data.remote.RemoteCatalogService
 import com.pocketdeck.app.ui.screens.apphub.AppHubScreen
 import com.pocketdeck.app.ui.screens.apphub.AppHubViewModel
 import com.pocketdeck.app.ui.screens.apphub.WebViewScreen
@@ -38,6 +40,7 @@ import com.pocketdeck.app.ui.screens.game.MiniGameScreen
 import com.pocketdeck.app.ui.screens.game.MiniGameViewModel
 import com.pocketdeck.app.ui.screens.profile.ProfileScreen
 import com.pocketdeck.app.ui.screens.profile.ProfileViewModel
+import kotlinx.coroutines.flow.first
 
 enum class PocketDeckTab(
     val route: String,
@@ -53,15 +56,27 @@ enum class PocketDeckTab(
 @Composable
 fun PocketDeckNavHost(
     repository: AppPreferencesRepository,
-    geminiService: GeminiChatService
+    geminiService: GeminiChatService,
+    remoteCatalogService: RemoteCatalogService
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    var liveCloudUrl by remember { mutableStateOf<String?>(null) }
     var activeWebsite by remember { mutableStateOf<SavedWebsite?>(null) }
 
+    LaunchedEffect(Unit) {
+        val autoLaunchLive = repository.autoLiveCloudFlow.first()
+        if (autoLaunchLive) {
+            val liveUrl = repository.resolveRemoteServerUrl()
+            if (liveUrl.isNotBlank()) {
+                liveCloudUrl = liveUrl
+            }
+        }
+    }
+
     val appHubViewModel: AppHubViewModel = viewModel(
-        factory = AppHubViewModel.Factory(repository)
+        factory = AppHubViewModel.Factory(repository, remoteCatalogService)
     )
     val aiChatViewModel: AiChatViewModel = viewModel(
         factory = AiChatViewModel.Factory(repository, geminiService)
@@ -121,15 +136,38 @@ fun PocketDeckNavHost(
                     MiniGameScreen(viewModel = miniGameViewModel)
                 }
                 composable(PocketDeckTab.PROFILE.route) {
-                    ProfileScreen(viewModel = profileViewModel)
+                    ProfileScreen(
+                        viewModel = profileViewModel,
+                        onOpenLiveCloud = { url ->
+                            liveCloudUrl = url
+                        }
+                    )
                 }
             }
+        }
+
+        liveCloudUrl?.let { cloudUrl ->
+            WebViewScreen(
+                title = "Mexi",
+                initialUrl = cloudUrl,
+                isLiveShell = true,
+                onOpenExternalSite = { siteName, siteUrl ->
+                    activeWebsite = SavedWebsite(
+                        id = "live_${siteUrl.hashCode()}",
+                        name = siteName,
+                        url = siteUrl,
+                        accentHex = 0xFF7C3AED
+                    )
+                },
+                onClose = { liveCloudUrl = null }
+            )
         }
 
         activeWebsite?.let { site ->
             WebViewScreen(
                 title = site.name,
                 initialUrl = site.url,
+                isLiveShell = false,
                 onClose = { activeWebsite = null }
             )
         }

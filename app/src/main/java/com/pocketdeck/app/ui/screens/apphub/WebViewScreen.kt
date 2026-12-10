@@ -3,8 +3,14 @@ package com.pocketdeck.app.ui.screens.apphub
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -34,17 +40,37 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 
+private class MexiJsBridge(
+    private val mainHandler: Handler,
+    private val onOpenSite: (String, String) -> Unit,
+    private val onCloseShell: () -> Unit
+) {
+    @JavascriptInterface
+    fun openWebsite(name: String, url: String) {
+        if (url.isBlank()) return
+        mainHandler.post { onOpenSite(name.ifBlank { url }, url) }
+    }
+
+    @JavascriptInterface
+    fun closeLiveShell() {
+        mainHandler.post { onCloseShell() }
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun WebViewScreen(
     title: String,
     initialUrl: String,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isLiveShell: Boolean = false,
+    onOpenExternalSite: ((name: String, url: String) -> Unit)? = null
 ) {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var loadProgress by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(true) }
+    var canWebViewGoBack by remember { mutableStateOf(false) }
 
     val handleBackNavigation: () -> Unit = {
         val webView = webViewRef
@@ -55,7 +81,7 @@ fun WebViewScreen(
         }
     }
 
-    BackHandler(enabled = true) {
+    BackHandler(enabled = !isLiveShell || canWebViewGoBack) {
         handleBackNavigation()
     }
 
@@ -79,9 +105,27 @@ fun WebViewScreen(
                     settings.domStorageEnabled = true
                     settings.useWideViewPort = true
                     settings.loadWithOverviewMode = true
-                    settings.setSupportZoom(true)
-                    settings.builtInZoomControls = true
+                    settings.setSupportZoom(!isLiveShell)
+                    settings.builtInZoomControls = !isLiveShell
                     settings.displayZoomControls = false
+                    settings.cacheMode = if (isLiveShell) {
+                        WebSettings.LOAD_NO_CACHE
+                    } else {
+                        WebSettings.LOAD_DEFAULT
+                    }
+
+                    if (isLiveShell) {
+                        addJavascriptInterface(
+                            MexiJsBridge(
+                                mainHandler = Handler(Looper.getMainLooper()),
+                                onOpenSite = { siteName, siteUrl ->
+                                    onOpenExternalSite?.invoke(siteName, siteUrl)
+                                },
+                                onCloseShell = onClose
+                            ),
+                            "MexiNative"
+                        )
+                    }
 
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(
@@ -101,10 +145,44 @@ fun WebViewScreen(
 
                         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                             isLoading = true
+                            canWebViewGoBack = view?.canGoBack() == true
                         }
 
                         override fun onPageFinished(view: WebView?, url: String?) {
                             isLoading = false
+                            canWebViewGoBack = view?.canGoBack() == true
+                        }
+
+                        override fun doUpdateVisitedHistory(
+                            view: WebView?,
+                            url: String?,
+                            isReload: Boolean
+                        ) {
+                            super.doUpdateVisitedHistory(view, url, isReload)
+                            canWebViewGoBack = view?.canGoBack() == true
+                        }
+
+                        override fun onReceivedError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            error: WebResourceError?
+                        ) {
+                            super.onReceivedError(view, request, error)
+                            if (isLiveShell && request?.isForMainFrame == true) {
+                                onClose()
+                            }
+                        }
+
+                        override fun onReceivedHttpError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            errorResponse: WebResourceResponse?
+                        ) {
+                            super.onReceivedHttpError(view, request, errorResponse)
+                            val status = errorResponse?.statusCode ?: 0
+                            if (isLiveShell && request?.isForMainFrame == true && status >= 500) {
+                                onClose()
+                            }
                         }
                     }
 
@@ -125,53 +203,55 @@ fun WebViewScreen(
         )
 
         // Left & right side-edge swipe fallback so swiping inward always returns to App Hub
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .fillMaxHeight()
-                .width(18.dp)
-                .pointerInput(Unit) {
-                    var dragSum = 0f
-                    var triggered = false
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            dragSum = 0f
-                            triggered = false
-                        },
-                        onHorizontalDrag = { _, dragAmount ->
-                            dragSum += dragAmount
-                            if (!triggered && dragSum > 40f) {
-                                triggered = true
-                                handleBackNavigation()
+        if (!isLiveShell || canWebViewGoBack) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxHeight()
+                    .width(18.dp)
+                    .pointerInput(Unit) {
+                        var dragSum = 0f
+                        var triggered = false
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                dragSum = 0f
+                                triggered = false
+                            },
+                            onHorizontalDrag = { _, dragAmount ->
+                                dragSum += dragAmount
+                                if (!triggered && dragSum > 40f) {
+                                    triggered = true
+                                    handleBackNavigation()
+                                }
                             }
-                        }
-                    )
-                }
-        )
+                        )
+                    }
+            )
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .fillMaxHeight()
-                .width(18.dp)
-                .pointerInput(Unit) {
-                    var dragSum = 0f
-                    var triggered = false
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            dragSum = 0f
-                            triggered = false
-                        },
-                        onHorizontalDrag = { _, dragAmount ->
-                            dragSum += dragAmount
-                            if (!triggered && dragSum < -40f) {
-                                triggered = true
-                                handleBackNavigation()
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .width(18.dp)
+                    .pointerInput(Unit) {
+                        var dragSum = 0f
+                        var triggered = false
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                dragSum = 0f
+                                triggered = false
+                            },
+                            onHorizontalDrag = { _, dragAmount ->
+                                dragSum += dragAmount
+                                if (!triggered && dragSum < -40f) {
+                                    triggered = true
+                                    handleBackNavigation()
+                                }
                             }
-                        }
-                    )
-                }
-        )
+                        )
+                    }
+            )
+        }
 
         if (isLoading && loadProgress in 1..99) {
             LinearProgressIndicator(

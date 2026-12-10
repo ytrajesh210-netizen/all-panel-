@@ -2,3 +2,5 @@
 # Never commit local.properties to version control.
 sdk.dir=/Users/yourname/Library/Android/sdk
 GEMINI_API_KEY=your_gemini_api_key_here
+REMOTE_HUB_URL=https://ais-pre-pluohon3j3dgotqfswvysh-604374257423.asia-southeast1.run.app
+

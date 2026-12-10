@@ -3,6 +3,7 @@ package com.pocketdeck.app.data.local
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -37,6 +38,8 @@ class AppPreferencesRepository(private val context: Context) {
         val AVATAR_BADGE = stringPreferencesKey("avatar_badge")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val CUSTOM_GEMINI_KEY = stringPreferencesKey("custom_gemini_key")
+        val AUTO_LIVE_CLOUD = booleanPreferencesKey("auto_live_cloud")
+        val REMOTE_SERVER_URL = stringPreferencesKey("remote_server_url")
     }
 
     companion object {
@@ -145,6 +148,36 @@ class AppPreferencesRepository(private val context: Context) {
         prefs[Keys.CUSTOM_GEMINI_KEY] ?: ""
     }
 
+    val autoLiveCloudFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.AUTO_LIVE_CLOUD] ?: true
+    }
+
+    val remoteServerUrlFlow: Flow<String> = context.dataStore.data.map { prefs ->
+        val saved = prefs[Keys.REMOTE_SERVER_URL]?.trim().orEmpty()
+        saved.ifBlank { BuildConfig.REMOTE_HUB_URL }.trimEnd('/')
+    }
+
+    suspend fun resolveRemoteServerUrl(): String {
+        return remoteServerUrlFlow.first()
+    }
+
+    suspend fun setAutoLiveCloud(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.AUTO_LIVE_CLOUD] = enabled
+        }
+    }
+
+    suspend fun setRemoteServerUrl(url: String) {
+        val trimmed = url.trim()
+        context.dataStore.edit { prefs ->
+            if (trimmed.isEmpty()) {
+                prefs.remove(Keys.REMOTE_SERVER_URL)
+            } else {
+                prefs[Keys.REMOTE_SERVER_URL] = normalizeUrl(trimmed).trimEnd('/')
+            }
+        }
+    }
+
     suspend fun resolveGeminiApiKey(): String {
         val customKey = customApiKeyFlow.first().trim()
         if (customKey.isNotEmpty()) return customKey
@@ -203,6 +236,20 @@ class AppPreferencesRepository(private val context: Context) {
             val existingIds = current.map { it.id }.toSet()
             val missingStarters = STARTER_WEBSITES.filterNot { it.id in existingIds }
             prefs[Keys.WEBSITES_JSON] = json.encodeToString(missingStarters + current)
+        }
+    }
+
+    suspend fun syncRemoteCatalog(remoteStarterApps: List<SavedWebsite>) {
+        if (remoteStarterApps.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.WEBSITES_JSON]?.let {
+                runCatching { json.decodeFromString<List<SavedWebsite>>(it) }.getOrNull()
+            } ?: STARTER_WEBSITES
+
+            val remoteIds = remoteStarterApps.map { it.id }.toSet()
+            val customApps = current.filter { !it.isStarter && it.id !in remoteIds }
+            val merged = remoteStarterApps.map { it.copy(isStarter = true) } + customApps
+            prefs[Keys.WEBSITES_JSON] = json.encodeToString(merged)
         }
     }
 
