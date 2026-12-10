@@ -256,7 +256,7 @@ fun WebViewScreen(
             )
         }
 
-        if (isLoading && loadProgress in 1..99) {
+        if (!isLiveShell && isLoading && loadProgress in 1..99) {
             LinearProgressIndicator(
                 progress = { loadProgress / 100f },
                 modifier = Modifier

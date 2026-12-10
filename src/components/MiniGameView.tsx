@@ -40,18 +40,15 @@ export const MiniGameView: React.FC<MiniGameViewProps> = ({ highScore, onScoreCh
   const [game, setGame] = useState<Game2048State>(() => createNewGame());
   const dragStart = useRef<{ x: number; y: number } | null>(null);
 
-  const handleMove = useCallback(
-    (direction: SwipeDirection) => {
-      setGame((prev) => {
-        const next = moveBoard(prev, direction);
-        if (next.score > prev.score) {
-          onScoreChange(next.score);
-        }
-        return next;
-      });
-    },
-    [onScoreChange]
-  );
+  const handleMove = useCallback((direction: SwipeDirection) => {
+    setGame((prev) => moveBoard(prev, direction));
+  }, []);
+
+  useEffect(() => {
+    if (game.score > highScore) {
+      onScoreChange(game.score);
+    }
+  }, [game.score, highScore, onScoreChange]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
