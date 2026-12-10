@@ -36,7 +36,7 @@ object Game2048Engine {
     fun move(state: Game2048State, direction: SwipeDirection, random: Random = Random.Default): Game2048State {
         if (state.isGameOver || state.showWinDialog) return state
 
-        val current = state.board.map { it.toMutableList() }
+        val current = state.board.map { it.toMutableList() }.toMutableList()
         var gainedScore = 0
         var moved = false
 

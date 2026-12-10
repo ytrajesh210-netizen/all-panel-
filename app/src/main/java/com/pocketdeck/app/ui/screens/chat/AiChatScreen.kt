@@ -408,7 +408,7 @@ private fun ApiKeySettingsDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "By default, PocketDeck reads GEMINI_API_KEY from BuildConfig (local.properties). You can optionally store a key override in local app preferences.",
+                    text = "By default, Mexi reads GEMINI_API_KEY from BuildConfig (local.properties). You can optionally store a key override in local app preferences.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
