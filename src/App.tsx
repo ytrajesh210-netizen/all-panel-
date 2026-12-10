@@ -90,6 +90,31 @@ export default function App() {
     return () => media.removeEventListener('change', applyTheme);
   }, [profile.themeMode]);
 
+  useEffect(() => {
+    const syncViewportHeight = () => {
+      const innerH = window.innerHeight;
+      if (innerH >= 320) {
+        document.documentElement.style.setProperty('--app-vh', `${innerH}px`);
+      } else {
+        const avail = window.screen?.availHeight || window.screen?.height || 760;
+        const dpr = window.devicePixelRatio || 1;
+        const cssScreenH = avail > 1000 && dpr > 1.5 ? Math.round(avail / dpr) : avail;
+        const safeH = Math.max(580, Math.min(cssScreenH - 72, 920));
+        document.documentElement.style.setProperty('--app-vh', `${safeH}px`);
+      }
+    };
+
+    syncViewportHeight();
+    const timer = window.setTimeout(syncViewportHeight, 150);
+    window.addEventListener('resize', syncViewportHeight);
+    window.visualViewport?.addEventListener('resize', syncViewportHeight);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('resize', syncViewportHeight);
+      window.visualViewport?.removeEventListener('resize', syncViewportHeight);
+    };
+  }, []);
+
   const handleAddWebsite = (name: string, rawUrl: string, tier: AppTier) => {
     const url = normalizeWebsiteUrl(rawUrl);
     const accentColor = WEBSITE_ACCENT_PALETTE[websites.length % WEBSITE_ACCENT_PALETTE.length];
@@ -135,8 +160,8 @@ export default function App() {
   };
 
   return (
-    <div className="h-full w-full bg-[#F6F7FB] dark:bg-[#0A0C10] text-slate-900 dark:text-slate-100 overflow-hidden">
-      <div className="max-w-7xl mx-auto lg:px-6 lg:py-6 h-full flex flex-col">
+    <div className="w-full min-h-[var(--app-vh,100svh)] h-[var(--app-vh,100svh)] bg-[#F6F7FB] dark:bg-[#0A0C10] text-slate-900 dark:text-slate-100 flex flex-col">
+      <div className="max-w-7xl w-full mx-auto lg:px-6 lg:py-6 flex-1 min-h-0 flex flex-col">
         <header className="hidden lg:flex items-center justify-between gap-8 pb-4 shrink-0">
           <span className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
             Mexi
