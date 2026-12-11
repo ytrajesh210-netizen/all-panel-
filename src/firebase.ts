@@ -144,13 +144,14 @@ export async function signOutAccount(): Promise<void> {
 
 export function formatAuthError(error: unknown): string {
   const code = (error as { code?: string })?.code || '';
-  const rawMessage = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
+  const rawOriginal = error instanceof Error ? error.message : String(error || '');
+  const rawMessage = rawOriginal.toLowerCase().trim();
   const host = typeof window !== 'undefined' ? window.location.hostname : '';
 
   if (
+    rawMessage === 'user_cancelled' ||
     rawMessage === 'cancelled' ||
-    rawMessage.includes('canceled') ||
-    rawMessage.includes('cancelled')
+    rawMessage === 'activity is cancelled by the user.'
   ) {
     return '';
   }
@@ -159,13 +160,20 @@ export function formatAuthError(error: unknown): string {
     return 'Add your Firebase Web Client ID in src/firebase.ts (Authentication → Google → Web SDK configuration).';
   }
 
-  if (
-    rawMessage.includes('no credentials available') ||
-    rawMessage.includes('cannot find a matching credential') ||
-    rawMessage.includes('developer') ||
-    rawMessage.includes('10:')
-  ) {
-    return 'Register com.pocketdeck.app + SHA-1 in Firebase Console Project Settings and enable Google Sign-In.';
+  if (rawMessage.startsWith('gms_error:10:') || rawMessage.includes('developer') || rawMessage.includes('10:')) {
+    return 'SHA-1 mismatch (Error 10): Add com.pocketdeck.app + SHA-1 68:72:EC:A5:67:EB:99:30:FB:94:4F:9C:71:04:A8:9D:6C:48:C0:92 in Firebase Console → Project Settings.';
+  }
+
+  if (rawMessage.startsWith('gms_error:12500:')) {
+    return 'Google Sign-In config incomplete (Error 12500): Set Support email & save SHA-1 in Firebase Console → Project Settings.';
+  }
+
+  if (rawMessage.startsWith('gms_error:7:')) {
+    return 'Network error during Google Sign-In. Check internet connection and try again.';
+  }
+
+  if (rawMessage.startsWith('gms_error:') || rawMessage.includes('no credentials available') || rawMessage.includes('cannot find a matching credential')) {
+    return `Google Sign-In failed (${rawOriginal}). Check Firebase Project Settings → SHA-1 & Support email.`;
   }
 
   switch (code) {
@@ -180,7 +188,7 @@ export function formatAuthError(error: unknown): string {
     case 'auth/weak-password':
       return 'Password must be at least 6 characters long.';
     case 'auth/operation-not-allowed':
-      return 'Enable Email/Password sign-in in Firebase Console -> Authentication -> Sign-in method.';
+      return 'Enable Google & Email/Password sign-in in Firebase Console -> Authentication -> Sign-in method.';
     case 'auth/unauthorized-domain':
       return `Add "${host}" in Firebase Console -> Authentication -> Settings -> Authorized domains.`;
     case 'auth/popup-closed-by-user':
