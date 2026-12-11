@@ -42,7 +42,9 @@ declare global {
     MexiNative?: {
       openWebsite: (name: string, url: string) => void;
       closeLiveShell: () => void;
+      startGoogleSignIn?: (webClientId: string) => void;
     };
+    __mexiResolveGoogleAuth?: (idToken: string | null, errorMsg: string | null) => void;
   }
 }
 

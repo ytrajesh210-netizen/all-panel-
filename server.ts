@@ -285,7 +285,7 @@ async function startServer() {
     const files: AndroidFileEntry[] = paths.map((relPath) => {
       const absPath = path.join(ROOT_DIR, relPath);
       const stat = fs.statSync(absPath);
-      const isBinary = relPath.endsWith('.jar');
+      const isBinary = relPath.endsWith('.jar') || relPath.endsWith('.keystore');
       return {
         path: relPath,
         language: detectLanguage(relPath),

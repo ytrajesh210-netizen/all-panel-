@@ -4,6 +4,7 @@ import {
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
@@ -11,9 +12,10 @@ import {
   updateProfile,
   User,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { doc, getDocFromServer, initializeFirestore } from 'firebase/firestore';
 
 export const OWNER_EMAIL = 'ytrajesh210@gmail.com';
+export const GOOGLE_WEB_CLIENT_ID = '228364738650-d0muit8c1oudrt79jqp72g2mlbppbh26.apps.googleusercontent.com';
 
 export const firebaseConfig = {
   apiKey: 'AIzaSyDxc60ZlokRqDY4tS1q_-j6RrtyeV0lDkI',
@@ -27,10 +29,46 @@ export const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const db = getFirestore(app);
+export const db = initializeFirestore(app, {
+  experimentalAutoDetectLongPolling: true,
+});
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+let pendingNativeGoogleReject: ((reason?: unknown) => void) | null = null;
+
+function requestNativeGoogleIdToken(webClientId: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    if (pendingNativeGoogleReject) {
+      pendingNativeGoogleReject(new Error('cancelled'));
+      pendingNativeGoogleReject = null;
+    }
+
+    const cleanup = () => {
+      pendingNativeGoogleReject = null;
+      if (typeof window !== 'undefined') {
+        delete window.__mexiResolveGoogleAuth;
+      }
+    };
+
+    pendingNativeGoogleReject = (err: unknown) => {
+      cleanup();
+      reject(err);
+    };
+
+    window.__mexiResolveGoogleAuth = (idToken: string | null, errorMsg: string | null) => {
+      cleanup();
+      if (idToken) {
+        resolve(idToken);
+        return;
+      }
+      reject(new Error(errorMsg || 'cancelled'));
+    };
+
+    window.MexiNative?.startGoogleSignIn?.(webClientId);
+  });
+}
 
 export function isOwnerUser(user: User | null | undefined): boolean {
   if (!user || !user.email) return false;
@@ -56,6 +94,19 @@ export async function registerWithEmail(
 }
 
 export async function signInWithGoogleAccount(): Promise<User | null> {
+  if (typeof window !== 'undefined' && typeof window.MexiNative?.startGoogleSignIn === 'function') {
+    const webClientId = GOOGLE_WEB_CLIENT_ID.trim();
+    if (!webClientId) {
+      const err = new Error('Missing Google Web Client ID');
+      (err as { code?: string }).code = 'auth/missing-web-client-id';
+      throw err;
+    }
+    const idToken = await requestNativeGoogleIdToken(webClientId);
+    const credential = GoogleAuthProvider.credential(idToken);
+    const result = await signInWithCredential(auth, credential);
+    return result.user;
+  }
+
   const isAndroidWebView = typeof window !== 'undefined' && Boolean(window.MexiNative);
   if (isAndroidWebView) {
     await signInWithRedirect(auth, googleProvider);
@@ -93,7 +144,30 @@ export async function signOutAccount(): Promise<void> {
 
 export function formatAuthError(error: unknown): string {
   const code = (error as { code?: string })?.code || '';
+  const rawMessage = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
   const host = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  if (
+    rawMessage === 'cancelled' ||
+    rawMessage.includes('canceled') ||
+    rawMessage.includes('cancelled')
+  ) {
+    return '';
+  }
+
+  if (code === 'auth/missing-web-client-id' || rawMessage.includes('missing_web_client_id')) {
+    return 'Add your Firebase Web Client ID in src/firebase.ts (Authentication → Google → Web SDK configuration).';
+  }
+
+  if (
+    rawMessage.includes('no credentials available') ||
+    rawMessage.includes('cannot find a matching credential') ||
+    rawMessage.includes('developer') ||
+    rawMessage.includes('10:')
+  ) {
+    return 'Register com.pocketdeck.app + SHA-1 in Firebase Console Project Settings and enable Google Sign-In.';
+  }
+
   switch (code) {
     case 'auth/invalid-email':
       return 'Please enter a valid email address.';

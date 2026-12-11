@@ -1,6 +1,9 @@
 package com.pocketdeck.app.ui.screens.apphub
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Handler
@@ -36,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,11 +47,29 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 private class MexiJsBridge(
     private val mainHandler: Handler,
     private val onOpenSite: (String, String) -> Unit,
-    private val onCloseShell: () -> Unit
+    private val onCloseShell: () -> Unit,
+    private val onStartGoogleSignIn: (String) -> Unit
 ) {
     @JavascriptInterface
     fun openWebsite(name: String, url: String) {
@@ -58,6 +80,11 @@ private class MexiJsBridge(
     @JavascriptInterface
     fun closeLiveShell() {
         mainHandler.post { onCloseShell() }
+    }
+
+    @JavascriptInterface
+    fun startGoogleSignIn(webClientId: String) {
+        mainHandler.post { onStartGoogleSignIn(webClientId) }
     }
 }
 
@@ -78,6 +105,71 @@ fun WebViewScreen(
     var isLoading by remember { mutableStateOf(true) }
     var canWebViewGoBack by remember { mutableStateOf(false) }
     var hasReportedReady by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
+
+    val dispatchGoogleAuthResult: (String?, String?) -> Unit = { idToken, errorMsg ->
+        val tokenLiteral = if (idToken != null) JSONObject.quote(idToken) else "null"
+        val errorLiteral = if (errorMsg != null) JSONObject.quote(errorMsg) else "null"
+        webViewRef?.evaluateJavascript(
+            "window.__mexiResolveGoogleAuth && window.__mexiResolveGoogleAuth($tokenLiteral, $errorLiteral);",
+            null
+        )
+    }
+
+    val launchGoogleSignIn: (String) -> Unit = { rawClientId ->
+        val clientId = rawClientId.trim()
+        val activity = webViewRef?.context?.findActivity()
+        if (clientId.isEmpty()) {
+            dispatchGoogleAuthResult(null, "missing_web_client_id")
+        } else if (activity == null) {
+            dispatchGoogleAuthResult(null, "no_activity_context")
+        } else {
+            coroutineScope.launch {
+                val credentialManager = CredentialManager.create(activity)
+                try {
+                    val signInOption = GetSignInWithGoogleOption.Builder(clientId).build()
+                    val request = GetCredentialRequest.Builder()
+                        .addCredentialOption(signInOption)
+                        .build()
+                    val response = try {
+                        credentialManager.getCredential(
+                            context = activity,
+                            request = request
+                        )
+                    } catch (_: NoCredentialException) {
+                        val fallbackOption = GetGoogleIdOption.Builder()
+                            .setFilterByAuthorizedAccounts(false)
+                            .setServerClientId(clientId)
+                            .setAutoSelectEnabled(false)
+                            .build()
+                        val fallbackRequest = GetCredentialRequest.Builder()
+                            .addCredentialOption(fallbackOption)
+                            .build()
+                        credentialManager.getCredential(
+                            context = activity,
+                            request = fallbackRequest
+                        )
+                    }
+
+                    val credential = response.credential
+                    if (credential is CustomCredential &&
+                        credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                    ) {
+                        val googleCredential = GoogleIdTokenCredential.createFrom(credential.data)
+                        dispatchGoogleAuthResult(googleCredential.idToken, null)
+                    } else {
+                        dispatchGoogleAuthResult(null, "unexpected_credential_type")
+                    }
+                } catch (_: GetCredentialCancellationException) {
+                    dispatchGoogleAuthResult(null, "cancelled")
+                } catch (e: GetCredentialException) {
+                    dispatchGoogleAuthResult(null, e.errorMessage?.toString() ?: e.type)
+                } catch (e: Exception) {
+                    dispatchGoogleAuthResult(null, e.message ?: "google_signin_failed")
+                }
+            }
+        }
+    }
 
     val handleBackNavigation: () -> Unit = {
         val webView = webViewRef
@@ -148,7 +240,8 @@ fun WebViewScreen(
                                 onOpenSite = { siteName, siteUrl ->
                                     onOpenExternalSite?.invoke(siteName, siteUrl)
                                 },
-                                onCloseShell = onClose
+                                onCloseShell = onClose,
+                                onStartGoogleSignIn = launchGoogleSignIn
                             ),
                             "MexiNative"
                         )
