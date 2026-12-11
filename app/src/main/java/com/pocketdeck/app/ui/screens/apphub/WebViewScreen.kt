@@ -134,9 +134,10 @@ fun WebViewScreen(
                         settings.userAgentString = settings.userAgentString
                             .replace("; wv", "")
                             .replace(Regex("Version/\\d+\\.\\d+\\s*"), "")
+                        val currentWebView = this
                         CookieManager.getInstance().apply {
                             setAcceptCookie(true)
-                            setAcceptThirdPartyCookies(this@apply, true)
+                            setAcceptThirdPartyCookies(currentWebView, true)
                         }
                     }
 
