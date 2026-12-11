@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -127,6 +128,17 @@ fun WebViewScreen(
                     settings.builtInZoomControls = !isLiveShell
                     settings.displayZoomControls = false
                     settings.cacheMode = WebSettings.LOAD_DEFAULT
+                    if (isLiveShell) {
+                        settings.javaScriptCanOpenWindowsAutomatically = true
+                        settings.setSupportMultipleWindows(false)
+                        settings.userAgentString = settings.userAgentString
+                            .replace("; wv", "")
+                            .replace(Regex("Version/\\d+\\.\\d+\\s*"), "")
+                        CookieManager.getInstance().apply {
+                            setAcceptCookie(true)
+                            setAcceptThirdPartyCookies(this@apply, true)
+                        }
+                    }
 
                     if (isLiveShell) {
                         addJavascriptInterface(

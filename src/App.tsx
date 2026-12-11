@@ -1,10 +1,20 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, User } from 'firebase/auth';
 import { Code2, Grid2x2, LayoutGrid, MessageSquareMore, UserRound, X } from 'lucide-react';
 import { AppHubView } from './components/AppHubView';
 import { AiChatView } from './components/AiChatView';
+import { AuthGateView } from './components/AuthGateView';
 import { MiniGameView } from './components/MiniGameView';
 import { ProfileView } from './components/ProfileView';
 import { AndroidProjectExplorer } from './components/AndroidProjectExplorer';
+import {
+  auth,
+  isOwnerUser,
+  resolveGoogleRedirectSignIn,
+  signOutAccount,
+  testFirestoreConnection,
+} from './firebase';
+import { subscribeToHubApps } from './services/hubAppsFirestore';
 import { AppTier, SavedWebsite, TabKey, UserProfile } from './types';
 import {
   loadHighScore,
@@ -31,11 +41,16 @@ const TABS: Array<{
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('app_hub');
-  const [websites, setWebsites] = useState<SavedWebsite[]>(() => loadWebsites());
+  const [localWebsites, setLocalWebsites] = useState<SavedWebsite[]>(() => loadWebsites());
+  const [cloudApps, setCloudApps] = useState<SavedWebsite[]>([]);
+  const [hasCloudSnapshot, setHasCloudSnapshot] = useState(false);
   const [highScore, setHighScore] = useState<number>(() => loadHighScore());
   const [profile, setProfile] = useState<UserProfile>(() => loadProfile());
   const [mobileCodeOpen, setMobileCodeOpen] = useState(false);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const isAndroidShell = typeof window !== 'undefined' && Boolean(window.MexiNative);
+  const isOwner = isOwnerUser(currentUser);
 
   const syncCatalogFromServer = useCallback(async () => {
     try {
@@ -60,7 +75,7 @@ export default function App() {
       }));
       const remoteIds = new Set(remoteStarters.map((app) => app.id));
 
-      setWebsites((prev) => {
+      setLocalWebsites((prev) => {
         const customApps = prev.filter((site) => !site.isStarter && !remoteIds.has(site.id));
         const merged = [...remoteStarters, ...customApps];
         saveWebsites(merged);
@@ -73,7 +88,47 @@ export default function App() {
 
   useEffect(() => {
     syncCatalogFromServer();
+    testFirestoreConnection();
+    resolveGoogleRedirectSignIn();
+
+    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+      setCurrentUser(user);
+      setAuthReady(true);
+      if (user?.displayName) {
+        setProfile((prev) => {
+          if (prev.name && prev.name !== 'Alex Rivera') return prev;
+          const next = { ...prev, name: user.displayName || prev.name };
+          saveProfile(next);
+          return next;
+        });
+      }
+    });
+
+    const unsubscribeApps = subscribeToHubApps((apps) => {
+      setCloudApps(apps);
+      setHasCloudSnapshot(true);
+    });
+
+    return () => {
+      unsubscribeAuth();
+      unsubscribeApps();
+    };
   }, [syncCatalogFromServer]);
+
+  const websites = useMemo(() => {
+    if (!hasCloudSnapshot || cloudApps.length === 0) {
+      return localWebsites;
+    }
+
+    const cloudIds = new Set(cloudApps.map((app) => app.id));
+    const cloudManagesStarters = cloudApps.some((app) => app.isStarter);
+    const starterPart = cloudManagesStarters
+      ? []
+      : localWebsites.filter((site) => site.isStarter && !cloudIds.has(site.id));
+    const customLocalPart = localWebsites.filter((site) => !site.isStarter && !cloudIds.has(site.id));
+
+    return [...starterPart, ...cloudApps, ...customLocalPart];
+  }, [cloudApps, hasCloudSnapshot, localWebsites]);
 
   useEffect(() => {
     const applyTheme = () => {
@@ -116,9 +171,9 @@ export default function App() {
 
   const handleAddWebsite = (name: string, rawUrl: string, tier: AppTier) => {
     const url = normalizeWebsiteUrl(rawUrl);
-    const accentColor = WEBSITE_ACCENT_PALETTE[websites.length % WEBSITE_ACCENT_PALETTE.length];
+    const accentColor = WEBSITE_ACCENT_PALETTE[localWebsites.length % WEBSITE_ACCENT_PALETTE.length];
     const updated: SavedWebsite[] = [
-      ...websites,
+      ...localWebsites,
       {
         id: `site_${Date.now()}`,
         name,
@@ -128,21 +183,21 @@ export default function App() {
         isStarter: false,
       },
     ];
-    setWebsites(updated);
+    setLocalWebsites(updated);
     saveWebsites(updated);
   };
 
   const handleRemoveWebsite = (id: string) => {
-    const updated = websites.filter((site) => site.id !== id);
-    setWebsites(updated);
+    const updated = localWebsites.filter((site) => site.id !== id);
+    setLocalWebsites(updated);
     saveWebsites(updated);
   };
 
   const handleRestoreStarters = () => {
-    const existingIds = new Set(websites.map((w) => w.id));
+    const existingIds = new Set(localWebsites.map((w) => w.id));
     const missing = STARTER_WEBSITES.filter((s) => !existingIds.has(s.id));
-    const updated = [...missing, ...websites];
-    setWebsites(updated);
+    const updated = [...missing, ...localWebsites];
+    setLocalWebsites(updated);
     saveWebsites(updated);
   };
 
@@ -157,6 +212,35 @@ export default function App() {
     setProfile(next);
     saveProfile(next);
   };
+
+  const handleAuthDisplayName = (name: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    setProfile((prev) => {
+      const next = { ...prev, name: clean };
+      saveProfile(next);
+      return next;
+    });
+  };
+
+  const handleSignOut = async () => {
+    await signOutAccount();
+    setActiveTab('app_hub');
+  };
+
+  if (!authReady) {
+    return (
+      <div className="w-full min-h-[var(--app-vh,100svh)] bg-[#0A0C10] flex items-center justify-center">
+        <div className="w-16 h-16 rounded-2xl bg-[#14171F] border border-[#282E3D] flex items-center justify-center">
+          <LayoutGrid className="w-7 h-7 text-indigo-400" />
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return <AuthGateView onSuccessDisplayName={handleAuthDisplayName} />;
+  }
 
   return (
     <div className="w-full min-h-[var(--app-vh,100svh)] h-[var(--app-vh,100svh)] bg-[#F6F7FB] dark:bg-[#0A0C10] text-slate-900 dark:text-slate-100 flex flex-col">
@@ -212,6 +296,9 @@ export default function App() {
               {activeTab === 'app_hub' && (
                 <AppHubView
                   websites={websites}
+                  cloudApps={cloudApps}
+                  isOwner={isOwner}
+                  ownerEmail={currentUser.email || ''}
                   onAddWebsite={handleAddWebsite}
                   onRemoveWebsite={handleRemoveWebsite}
                   onRestoreStarters={handleRestoreStarters}
@@ -224,9 +311,13 @@ export default function App() {
               {activeTab === 'profile' && (
                 <ProfileView
                   profile={profile}
-                  savedAppsCount={websites.length}
+                  websites={websites}
                   highScore={highScore}
+                  currentUser={currentUser}
+                  isOwner={isOwner}
+                  onSignOut={handleSignOut}
                   onUpdateProfile={handleUpdateProfile}
+                  onSelectAppTab={() => setActiveTab('app_hub')}
                 />
               )}
             </main>
@@ -255,9 +346,9 @@ export default function App() {
                       <IconComp className="w-5 h-5" />
                     </span>
                     <span
-                      className={`text-[11px] font-medium whitespace-nowrap ${
+                      className={`text-[11px] font-medium leading-none ${
                         isActive
-                          ? 'text-violet-700 dark:text-violet-400 font-semibold'
+                          ? 'text-violet-700 dark:text-violet-300 font-semibold'
                           : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
@@ -269,25 +360,26 @@ export default function App() {
             </nav>
           </section>
 
-          <section className="hidden lg:block min-h-0 h-full">
+          <aside className="hidden lg:flex flex-col min-h-0">
             <AndroidProjectExplorer />
-          </section>
+          </aside>
         </div>
       </div>
 
-      {mobileCodeOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden bg-black/50 backdrop-blur-xs flex flex-col p-3">
-          <div className="flex justify-end mb-2">
+      {!isAndroidShell && mobileCodeOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden bg-[#0A0C10] flex flex-col">
+          <div className="h-14 px-4 border-b border-[#282E3D] flex items-center justify-between text-slate-100 shrink-0">
+            <span className="text-sm font-semibold">Mexi Android Studio Project</span>
             <button
               type="button"
               onClick={() => setMobileCodeOpen(false)}
-              className="min-w-[44px] min-h-[44px] rounded-full bg-white dark:bg-[#14171F] text-slate-900 dark:text-slate-100 flex items-center justify-center shadow-md cursor-pointer"
-              aria-label="Close Android source viewer"
+              className="p-2 rounded-xl text-slate-300 hover:bg-slate-800 cursor-pointer"
+              aria-label="Close Android Project Explorer"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
-          <div className="flex-1 min-h-0">
+          <div className="flex-1 min-h-0 p-3">
             <AndroidProjectExplorer />
           </div>
         </div>

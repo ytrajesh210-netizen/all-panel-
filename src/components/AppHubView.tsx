@@ -5,14 +5,19 @@ import {
   Plus,
   RotateCcw,
   Search,
+  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
 import { AppTier, SavedWebsite } from '../types';
 import { extractDomainLabel } from '../utils/storage';
+import { AdminPanelModal } from './AdminPanelModal';
 
 interface AppHubViewProps {
   websites: SavedWebsite[];
+  cloudApps: SavedWebsite[];
+  isOwner: boolean;
+  ownerEmail: string;
   onAddWebsite: (name: string, url: string, tier: AppTier) => void;
   onRemoveWebsite: (id: string) => void;
   onRestoreStarters: () => void;
@@ -20,12 +25,16 @@ interface AppHubViewProps {
 
 export const AppHubView: React.FC<AppHubViewProps> = ({
   websites,
+  cloudApps,
+  isOwner,
+  ownerEmail,
   onAddWebsite,
   onRemoveWebsite,
   onRestoreStarters,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [showAddDialog, setShowAddDialog] = useState(false);
+  const [showAdminPanel, setShowAdminPanel] = useState(false);
   const [siteName, setSiteName] = useState('');
   const [siteUrl, setSiteUrl] = useState('');
   const [siteTier, setSiteTier] = useState<AppTier>('free');
@@ -181,17 +190,32 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
               <ExternalLink className="w-3.5 h-3.5" />
               Open
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpenId(null);
-                onRemoveWebsite(site.id);
-              }}
-              className="w-full px-3 py-2 text-left text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center gap-2 cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Remove
-            </button>
+            {!cloudApps.some((c) => c.id === site.id) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpenId(null);
+                  onRemoveWebsite(site.id);
+                }}
+                className="w-full px-3 py-2 text-left text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center gap-2 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Remove
+              </button>
+            )}
+            {isOwner && cloudApps.some((c) => c.id === site.id) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpenId(null);
+                  setShowAdminPanel(true);
+                }}
+                className="w-full px-3 py-2 text-left text-xs font-medium text-amber-400 hover:bg-amber-500/10 flex items-center gap-2 cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                Manage
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -249,6 +273,34 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
             </button>
           )}
         </div>
+
+        {isOwner && (
+          <button
+            type="button"
+            onClick={() => setShowAdminPanel(true)}
+            className="w-full rounded-2xl bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/30 px-4 py-3 flex items-center justify-between gap-3 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div className="text-left min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    Admin Panel
+                  </span>
+                  <span className="px-1.5 py-[1px] rounded bg-amber-500 text-[9px] font-bold text-black">
+                    OWNER
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  Add or manage websites for all users
+                </div>
+              </div>
+            </div>
+            <span className="text-xs font-semibold text-amber-400 shrink-0">Open</span>
+          </button>
+        )}
 
         <section className="space-y-3">
           <div className="flex items-center justify-between">
@@ -477,6 +529,14 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
             />
           </div>
         </div>
+      )}
+
+      {isOwner && showAdminPanel && (
+        <AdminPanelModal
+          ownerEmail={ownerEmail}
+          cloudApps={cloudApps}
+          onClose={() => setShowAdminPanel(false)}
+        />
       )}
     </div>
   );

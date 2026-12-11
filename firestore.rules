@@ -1,0 +1,71 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner() {
+      return isSignedIn()
+        && request.auth.token.email == 'ytrajesh210@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidHubApp(data) {
+      return data.keys().hasAll(['id', 'name', 'url', 'accentColor', 'tier', 'isStarter', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'url', 'accentColor', 'tier', 'isStarter', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.url is string && data.url.size() >= 4 && data.url.size() <= 500 && data.url.matches('^https?://.+')
+        && data.accentColor is string && data.accentColor.size() == 7 && data.accentColor.matches('^#[0-9a-fA-F]{6}$')
+        && data.tier in ['free', 'paid']
+        && data.isStarter is bool;
+    }
+
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    match /hub_apps/{appId} {
+      allow get: if isValidId(appId);
+      allow list: if true;
+
+      allow create: if isOwner()
+        && isValidId(appId)
+        && isValidHubApp(incoming())
+        && incoming().id == appId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner()
+        && isValidId(appId)
+        && isValidHubApp(incoming())
+        && incoming().id == appId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'url', 'accentColor', 'tier', 'isStarter', 'updatedAt']);
+
+      allow delete: if isOwner() && isValidId(appId);
+    }
+  }
+}

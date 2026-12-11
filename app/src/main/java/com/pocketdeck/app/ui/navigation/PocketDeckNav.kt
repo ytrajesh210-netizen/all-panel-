@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -13,6 +15,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,9 +23,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -65,6 +70,7 @@ fun PocketDeckNavHost(
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    var bootChecked by remember { mutableStateOf(false) }
     var liveCloudUrl by remember { mutableStateOf<String?>(null) }
     var isLiveShellReady by remember { mutableStateOf(false) }
     var activeWebsite by remember { mutableStateOf<SavedWebsite?>(null) }
@@ -78,6 +84,7 @@ fun PocketDeckNavHost(
                 liveCloudUrl = liveUrl
             }
         }
+        bootChecked = true
     }
 
     val appHubViewModel: AppHubViewModel = viewModel(
@@ -93,11 +100,99 @@ fun PocketDeckNavHost(
         factory = ProfileViewModel.Factory(repository, remoteCatalogService)
     )
 
+    val showNativeFallback = bootChecked && liveCloudUrl == null
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF0A0C10))
     ) {
+        if (showNativeFallback) {
+            Scaffold(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(1f),
+                bottomBar = {
+                    NavigationBar {
+                        PocketDeckTab.entries.forEach { tab ->
+                            NavigationBarItem(
+                                selected = currentRoute == tab.route,
+                                onClick = {
+                                    navController.navigate(tab.route) {
+                                        popUpTo(navController.graph.findStartDestination().id) {
+                                            saveState = true
+                                        }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = tab.icon,
+                                        contentDescription = tab.label
+                                    )
+                                },
+                                label = { Text(tab.label) }
+                            )
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                NavHost(
+                    navController = navController,
+                    startDestination = PocketDeckTab.APP_HUB.route,
+                    modifier = Modifier.padding(innerPadding)
+                ) {
+                    composable(PocketDeckTab.APP_HUB.route) {
+                        AppHubScreen(
+                            viewModel = appHubViewModel,
+                            onOpenWebsite = { site ->
+                                activeWebsite = site
+                            }
+                        )
+                    }
+                    composable(PocketDeckTab.AI_CHAT.route) {
+                        AiChatScreen(viewModel = aiChatViewModel)
+                    }
+                    composable(PocketDeckTab.MINI_GAME.route) {
+                        MiniGameScreen(viewModel = miniGameViewModel)
+                    }
+                    composable(PocketDeckTab.PROFILE.route) {
+                        ProfileScreen(
+                            viewModel = profileViewModel,
+                            onOpenLiveCloud = { url ->
+                                isLiveShellReady = false
+                                liveCloudUrl = url
+                            }
+                        )
+                    }
+                }
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF0A0C10))
+                    .zIndex(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color(0xFF14171F),
+                    modifier = Modifier.size(68.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Apps,
+                            contentDescription = "Mexi",
+                            tint = Color(0xFF818CF8),
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         liveCloudUrl?.let { cloudUrl ->
             WebViewScreen(
                 title = "Mexi",
@@ -121,67 +216,6 @@ fun PocketDeckNavHost(
                     liveCloudUrl = null
                 }
             )
-        }
-
-        Scaffold(
-            modifier = Modifier
-                .fillMaxSize()
-                .zIndex(1f),
-            bottomBar = {
-                NavigationBar {
-                    PocketDeckTab.entries.forEach { tab ->
-                        NavigationBarItem(
-                            selected = currentRoute == tab.route,
-                            onClick = {
-                                navController.navigate(tab.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            icon = {
-                                Icon(
-                                    imageVector = tab.icon,
-                                    contentDescription = tab.label
-                                )
-                            },
-                            label = { Text(tab.label) }
-                        )
-                    }
-                }
-            }
-        ) { innerPadding ->
-            NavHost(
-                navController = navController,
-                startDestination = PocketDeckTab.APP_HUB.route,
-                modifier = Modifier.padding(innerPadding)
-            ) {
-                composable(PocketDeckTab.APP_HUB.route) {
-                    AppHubScreen(
-                        viewModel = appHubViewModel,
-                        onOpenWebsite = { site ->
-                            activeWebsite = site
-                        }
-                    )
-                }
-                composable(PocketDeckTab.AI_CHAT.route) {
-                    AiChatScreen(viewModel = aiChatViewModel)
-                }
-                composable(PocketDeckTab.MINI_GAME.route) {
-                    MiniGameScreen(viewModel = miniGameViewModel)
-                }
-                composable(PocketDeckTab.PROFILE.route) {
-                    ProfileScreen(
-                        viewModel = profileViewModel,
-                        onOpenLiveCloud = { url ->
-                            isLiveShellReady = false
-                            liveCloudUrl = url
-                        }
-                    )
-                }
-            }
         }
 
         activeWebsite?.let { site ->

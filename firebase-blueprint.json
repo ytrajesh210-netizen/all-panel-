@@ -1,0 +1,56 @@
+{
+  "entities": {
+    "HubApp": {
+      "title": "HubApp",
+      "description": "A website or web utility published to the Mexi App Hub by the owner.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "url": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 500,
+          "pattern": "^https?://.+"
+        },
+        "accentColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["free", "paid"]
+        },
+        "isStarter": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "url", "accentColor", "tier", "isStarter", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/hub_apps/{appId}": {
+      "schema": { "$ref": "#/entities/HubApp" },
+      "description": "Publicly readable catalog of Free & Paid websites managed exclusively by the owner."
+    }
+  }
+}

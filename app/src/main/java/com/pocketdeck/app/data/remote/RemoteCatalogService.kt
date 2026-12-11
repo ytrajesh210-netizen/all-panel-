@@ -36,6 +36,11 @@ class RemoteCatalogService {
     }
 
     suspend fun fetchHubApps(baseUrl: String): Result<List<SavedWebsite>> = withContext(Dispatchers.IO) {
+        val firestoreResult = fetchFromFirestoreRest()
+        if (firestoreResult.isSuccess) {
+            return@withContext firestoreResult
+        }
+
         val cleanBase = baseUrl.trim().trimEnd('/')
         if (cleanBase.isBlank()) {
             return@withContext Result.failure(IllegalArgumentException("Server URL is blank"))
@@ -65,6 +70,60 @@ class RemoteCatalogService {
         Result.failure(
             lastError ?: IOException("Unable to reach remote catalog")
         )
+    }
+
+    private fun fetchFromFirestoreRest(): Result<List<SavedWebsite>> {
+        return try {
+            val endpoint = URL(
+                "https://firestore.googleapis.com/v1/projects/all-app-f507d/databases/(default)/documents/hub_apps?pageSize=100"
+            )
+            val connection = (endpoint.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 5_000
+                readTimeout = 8_000
+                useCaches = false
+                setRequestProperty("Accept", "application/json")
+            }
+            try {
+                if (connection.responseCode !in 200..299) {
+                    return Result.failure(IOException("Firestore REST HTTP ${connection.responseCode}"))
+                }
+                val rawBody = connection.inputStream.bufferedReader().use { it.readText() }
+                val payload = json.decodeFromString<FirestoreListResponse>(rawBody)
+                val mapped = payload.documents.mapNotNull { doc ->
+                    val fields = doc.fields ?: return@mapNotNull null
+                    val id = fields["id"]?.stringValue?.trim()
+                        ?.ifBlank { doc.name.substringAfterLast('/') }
+                        ?: doc.name.substringAfterLast('/')
+                    val name = fields["name"]?.stringValue?.trim().orEmpty()
+                    val url = fields["url"]?.stringValue?.trim().orEmpty()
+                    if (id.isBlank() || name.isBlank() || url.isBlank()) {
+                        null
+                    } else {
+                        val accent = fields["accentColor"]?.stringValue ?: "#7C3AED"
+                        val tierRaw = fields["tier"]?.stringValue ?: "free"
+                        val isStarter = fields["isStarter"]?.booleanValue ?: false
+                        SavedWebsite(
+                            id = id,
+                            name = name,
+                            url = normalizeUrl(url),
+                            accentHex = parseHexColor(accent),
+                            tier = if (tierRaw.equals("paid", ignoreCase = true)) AppTier.PAID else AppTier.FREE,
+                            isStarter = isStarter
+                        )
+                    }
+                }
+                if (mapped.isEmpty()) {
+                    Result.failure(IOException("Firestore hub_apps is empty"))
+                } else {
+                    Result.success(mapped)
+                }
+            } finally {
+                connection.disconnect()
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     private fun isValidCatalogEndpoint(urlStr: String): Boolean {
@@ -175,5 +234,22 @@ class RemoteCatalogService {
         val accentColor: String = "#7C3AED",
         val tier: String = "free",
         val isStarter: Boolean = true
+    )
+
+    @Serializable
+    private data class FirestoreListResponse(
+        val documents: List<FirestoreDocument> = emptyList()
+    )
+
+    @Serializable
+    private data class FirestoreDocument(
+        val name: String = "",
+        val fields: Map<String, FirestoreFieldValue>? = null
+    )
+
+    @Serializable
+    private data class FirestoreFieldValue(
+        val stringValue: String? = null,
+        val booleanValue: Boolean? = null
     )
 }
