@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mexi-live-v5';
+const CACHE_NAME = 'mexi-live-v6';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -72,7 +72,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // HTML / app shell: Stale-While-Revalidate for 0ms instant launch
+  // HTML / app shell: Network-First with fast 800ms cache fallback so updates apply immediately
   event.respondWith(
     caches.open(CACHE_NAME).then(async (cache) => {
       const cached = await cache.match(req);
@@ -85,13 +85,16 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(() => null);
 
-      if (cached) {
-        event.waitUntil(networkPromise);
-        return cached;
+      if (!cached) {
+        const net = await networkPromise;
+        return net || new Response('Offline', { status: 503 });
       }
 
-      const net = await networkPromise;
-      return net || new Response('Offline', { status: 503 });
+      const timeoutPromise = new Promise((resolve) => {
+        setTimeout(() => resolve(null), 800);
+      });
+      const winner = await Promise.race([networkPromise, timeoutPromise]);
+      return winner || cached;
     })
   );
 });

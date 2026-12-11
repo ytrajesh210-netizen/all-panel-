@@ -160,19 +160,25 @@ export function formatAuthError(error: unknown): string {
     return 'Add your Firebase Web Client ID in src/firebase.ts (Authentication → Google → Web SDK configuration).';
   }
 
-  if (rawMessage.startsWith('gms_error:10:') || rawMessage.includes('developer') || rawMessage.includes('10:')) {
-    return 'SHA-1 mismatch (Error 10): Add com.pocketdeck.app + SHA-1 68:72:EC:A5:67:EB:99:30:FB:94:4F:9C:71:04:A8:9D:6C:48:C0:92 in Firebase Console → Project Settings.';
+  if (rawMessage.startsWith('gms_error:')) {
+    const codeMatch = rawOriginal.match(/gms_error:([^|:]+)/i);
+    const shaMatch = rawOriginal.match(/sha1=([^|]+)/i);
+    const gmsCode = codeMatch?.[1] || 'unknown';
+    const apkSha1 = shaMatch?.[1] || 'unknown';
+
+    if (gmsCode === '10') {
+      return `SHA-1 mismatch (Code 10). APK SHA-1: ${apkSha1} — add this exact SHA-1 to com.pocketdeck.app in Firebase Console.`;
+    }
+    if (gmsCode === '12500') {
+      return `Firebase Google config incomplete (Code 12500). Set Support email in Project Settings & save SHA-1: ${apkSha1}`;
+    }
+    if (gmsCode === '7') {
+      return 'Network error during Google Sign-In (Code 7). Check connection and try again.';
+    }
+    return `Google Sign-In failed (Code ${gmsCode}). APK SHA-1: ${apkSha1} — make sure this SHA-1 + Support email are saved in Firebase Console.`;
   }
 
-  if (rawMessage.startsWith('gms_error:12500:')) {
-    return 'Google Sign-In config incomplete (Error 12500): Set Support email & save SHA-1 in Firebase Console → Project Settings.';
-  }
-
-  if (rawMessage.startsWith('gms_error:7:')) {
-    return 'Network error during Google Sign-In. Check internet connection and try again.';
-  }
-
-  if (rawMessage.startsWith('gms_error:') || rawMessage.includes('no credentials available') || rawMessage.includes('cannot find a matching credential')) {
+  if (rawMessage.includes('no credentials available') || rawMessage.includes('cannot find a matching credential')) {
     return `Google Sign-In failed (${rawOriginal}). Check Firebase Project Settings → SHA-1 & Support email.`;
   }
 
@@ -193,10 +199,12 @@ export function formatAuthError(error: unknown): string {
       return `Add "${host}" in Firebase Console -> Authentication -> Settings -> Authorized domains.`;
     case 'auth/popup-closed-by-user':
       return '';
+    case 'auth/network-request-failed':
+      return 'Network error. Check your internet connection and try again.';
     case 'auth/too-many-requests':
       return 'Too many attempts. Please wait a moment and try again.';
     default:
-      return 'Authentication failed. Check Firebase Sign-in settings and connection.';
+      return `Authentication failed${code ? ` (${code})` : ''}. Check Firebase Sign-in settings and connection.`;
   }
 }
 

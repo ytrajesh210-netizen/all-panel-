@@ -5,7 +5,9 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -50,15 +52,39 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
-import com.google.android.gms.auth.api.signin.GoogleSignInStatusCodes
 import com.google.android.gms.common.api.ApiException
-import com.google.android.gms.common.api.CommonStatusCodes
 import org.json.JSONObject
+import java.security.MessageDigest
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+@Suppress("DEPRECATION")
+private fun Context.getAppSha1(): String {
+    return try {
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            packageManager.getPackageInfo(
+                packageName,
+                PackageManager.GET_SIGNING_CERTIFICATES
+            )
+        } else {
+            packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+        }
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.apkContentsSigners
+        } else {
+            info.signatures
+        }
+        val certBytes = signatures?.firstOrNull()?.toByteArray() ?: return "unknown"
+        MessageDigest.getInstance("SHA-1")
+            .digest(certBytes)
+            .joinToString(":") { "%02X".format(it) }
+    } catch (_: Exception) {
+        "unknown"
+    }
 }
 
 private class MexiJsBridge(
@@ -124,20 +150,17 @@ fun WebViewScreen(
                 dispatchGoogleAuthResult(null, "missing_id_token")
             }
         } catch (e: ApiException) {
-            when (e.statusCode) {
-                GoogleSignInStatusCodes.SIGN_IN_CANCELLED,
-                CommonStatusCodes.CANCELED -> {
-                    dispatchGoogleAuthResult(null, "user_cancelled")
-                }
-                else -> {
-                    dispatchGoogleAuthResult(
-                        null,
-                        "gms_error:${e.statusCode}:${e.message ?: ""}"
-                    )
-                }
-            }
+            val sha1 = webViewRef?.context?.getAppSha1() ?: "unknown"
+            dispatchGoogleAuthResult(
+                null,
+                "gms_error:${e.statusCode}|rc=${result.resultCode}|sha1=$sha1|${e.message ?: ""}"
+            )
         } catch (e: Exception) {
-            dispatchGoogleAuthResult(null, e.message ?: "google_signin_failed")
+            val sha1 = webViewRef?.context?.getAppSha1() ?: "unknown"
+            dispatchGoogleAuthResult(
+                null,
+                "gms_error:ex|rc=${result.resultCode}|sha1=$sha1|${e.message ?: "google_signin_failed"}"
+            )
         }
     }
 
