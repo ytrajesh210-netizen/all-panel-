@@ -1,8 +1,14 @@
 import React, { useState } from 'react';
-import { Copy, Eye, EyeOff, Pencil, ShieldCheck, Trash2, X } from 'lucide-react';
+import { Copy, Eye, EyeOff, KeyRound, Lock, Pencil, ShieldCheck, Trash2, X } from 'lucide-react';
 import { HubVisibilitySettings, SavedWebsite } from '../types';
 import { deleteHubAppFromCloud } from '../services/hubAppsFirestore';
-import { extractDomainLabel } from '../utils/storage';
+import {
+  DEFAULT_PAID_PASSCODE,
+  extractDomainLabel,
+  hashPaidPasscode,
+  loadOwnerPinHint,
+  saveOwnerPinHint,
+} from '../utils/storage';
 
 const OWNER_FIRESTORE_RULES = `rules_version = '2';
 service cloud.firestore {
@@ -45,6 +51,10 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [savingVisibilityKey, setSavingVisibilityKey] = useState<keyof HubVisibilitySettings | null>(
     null
   );
+  const [savingPasscode, setSavingPasscode] = useState(false);
+  const [newPasscode, setNewPasscode] = useState('');
+  const [showNewPasscode, setShowNewPasscode] = useState(false);
+  const [ownerPinHint, setOwnerPinHint] = useState(() => loadOwnerPinHint());
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -98,6 +108,66 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       }
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const hasCustomPasscode = Boolean(
+    visibility.paidPasscodeHash && /^[0-9a-f]{64}$/i.test(visibility.paidPasscodeHash)
+  );
+
+  const handleSavePasscode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanPin = newPasscode.trim();
+    if (cleanPin.length < 4) {
+      setErrorMessage('Passcode must be at least 4 characters or digits.');
+      return;
+    }
+
+    setSavingPasscode(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+
+    try {
+      const nextHash = hashPaidPasscode(cleanPin);
+      await onChangeVisibility({
+        ...visibility,
+        paidPasscodeHash: nextHash,
+      });
+      saveOwnerPinHint(cleanPin);
+      setOwnerPinHint(cleanPin);
+      setNewPasscode('');
+      setStatusMessage('Paid Apps Passcode updated live for all users');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.toLowerCase().includes('permission')) {
+        setErrorMessage(
+          'Firestore Rules blocked update. Publish the Firestore Rules in Firebase Console first.'
+        );
+      } else {
+        setErrorMessage('Unable to update passcode. Check connection and try again.');
+      }
+    } finally {
+      setSavingPasscode(false);
+    }
+  };
+
+  const handleResetDefaultPasscode = async () => {
+    setSavingPasscode(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      await onChangeVisibility({
+        ...visibility,
+        paidPasscodeHash: '',
+      });
+      saveOwnerPinHint('');
+      setOwnerPinHint('');
+      setNewPasscode('');
+      setStatusMessage(`Paid Apps Passcode reset to default (${DEFAULT_PAID_PASSCODE})`);
+    } catch {
+      setErrorMessage('Unable to reset passcode. Check connection and try again.');
+    } finally {
+      setSavingPasscode(false);
     }
   };
 
@@ -260,6 +330,87 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                 );
               })}
             </div>
+          </div>
+
+          {/* Paid Apps Passcode Control */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Paid Apps Passcode
+              </span>
+              <span className="text-[11px] font-medium text-violet-400">
+                {hasCustomPasscode
+                  ? ownerPinHint
+                    ? `Current: ${ownerPinHint}`
+                    : 'Custom PIN active'
+                  : `Default: ${DEFAULT_PAID_PASSCODE}`}
+              </span>
+            </div>
+
+            <form
+              onSubmit={handleSavePasscode}
+              className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-3.5 space-y-2.5"
+            >
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-violet-500/15 text-violet-400 flex items-center justify-center shrink-0">
+                  <Lock className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    Lock All Paid Apps
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Required before opening any current or future Paid app
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type={showNewPasscode ? 'text' : 'password'}
+                    inputMode="numeric"
+                    value={newPasscode}
+                    onChange={(e) => setNewPasscode(e.target.value)}
+                    placeholder="Enter new passcode (min 4)"
+                    maxLength={20}
+                    className="w-full min-h-[40px] pl-8 pr-9 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPasscode((prev) => !prev)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200 cursor-pointer"
+                    aria-label={showNewPasscode ? 'Hide passcode' : 'Show passcode'}
+                  >
+                    {showNewPasscode ? (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={savingPasscode || newPasscode.trim().length < 4}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                >
+                  {savingPasscode ? 'Saving...' : 'Save'}
+                </button>
+              </div>
+
+              {hasCustomPasscode && (
+                <button
+                  type="button"
+                  disabled={savingPasscode}
+                  onClick={handleResetDefaultPasscode}
+                  className="text-[11px] font-medium text-slate-400 hover:text-slate-200 cursor-pointer"
+                >
+                  Reset to default ({DEFAULT_PAID_PASSCODE})
+                </button>
+              )}
+            </form>
           </div>
 
           <div className="space-y-2.5">

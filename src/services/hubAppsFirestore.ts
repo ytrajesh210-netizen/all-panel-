@@ -23,7 +23,8 @@ function encodeVisibilityUrl(settings: HubVisibilitySettings): string {
   const hideAll = settings.hideAllApps ? '1' : '0';
   const hideFree = settings.hideFreeApps ? '1' : '0';
   const hidePaid = settings.hidePaidApps ? '1' : '0';
-  return `https://visibility.mexi.local/?hideAll=${hideAll}&hideFree=${hideFree}&hidePaid=${hidePaid}`;
+  const pinHash = settings.paidPasscodeHash ? encodeURIComponent(settings.paidPasscodeHash) : '';
+  return `https://visibility.mexi.local/?hideAll=${hideAll}&hideFree=${hideFree}&hidePaid=${hidePaid}${pinHash ? `&pinHash=${pinHash}` : ''}`;
 }
 
 function decodeVisibilityUrl(rawUrl: string): HubVisibilitySettings {
@@ -33,6 +34,7 @@ function decodeVisibilityUrl(rawUrl: string): HubVisibilitySettings {
       hideAllApps: parsed.searchParams.get('hideAll') === '1',
       hideFreeApps: parsed.searchParams.get('hideFree') === '1',
       hidePaidApps: parsed.searchParams.get('hidePaid') === '1',
+      paidPasscodeHash: parsed.searchParams.get('pinHash') || '',
     };
   } catch {
     return { ...DEFAULT_HUB_VISIBILITY };

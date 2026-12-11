@@ -19,6 +19,7 @@ export interface HubVisibilitySettings {
   hideAllApps: boolean;
   hideFreeApps: boolean;
   hidePaidApps: boolean;
+  paidPasscodeHash?: string;
 }
 
 export interface ChatMessage {

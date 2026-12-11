@@ -10,13 +10,11 @@ import {
   LogOut,
   Palette,
   Rocket,
-  ShieldCheck,
   SlidersHorizontal,
   Terminal,
   Zap,
 } from 'lucide-react';
 import { AvatarBadgeId, SavedWebsite, ThemeMode, UserProfile } from '../types';
-import { extractDomainLabel } from '../utils/storage';
 
 interface ProfileViewProps {
   profile: UserProfile;
@@ -83,7 +81,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const freeApps = websites.filter((w) => w.tier === 'free');
   const paidApps = websites.filter((w) => w.tier === 'paid');
-  const personalApps = websites.filter((w) => !w.isStarter);
 
   const handleSaveDetails = (e: React.FormEvent) => {
     e.preventDefault();
@@ -103,14 +100,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     } finally {
       setSigningOut(false);
     }
-  };
-
-  const handleOpenApp = (site: SavedWebsite) => {
-    if (window.MexiNative?.openWebsite) {
-      window.MexiNative.openWebsite(site.name, site.url);
-      return;
-    }
-    onSelectAppTab?.();
   };
 
   return (
@@ -138,20 +127,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
 
         <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{handleSlug}</div>
-
-        <div className="mt-2.5">
-          {isOwner ? (
-            <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#171C28] border border-amber-500/30 text-[11px] font-bold tracking-wide text-amber-400">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              OWNER ADMIN
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white dark:bg-[#141923] border border-slate-200 dark:border-[#242C3D] text-[11px] font-bold tracking-wide text-slate-600 dark:text-slate-300">
-              <Zap className="w-3.5 h-3.5 text-amber-400" />
-              FREE USER
-            </span>
-          )}
-        </div>
       </div>
 
       {/* 3-Column Stats Bar */}
@@ -211,7 +186,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           }`}
         >
           <Grid2x2 className={`w-4 h-4 ${subTab === 'apps' ? 'text-[#38BDF8]' : ''}`} />
-          <span>Apps ({websites.length})</span>
+          <span>Apps (0)</span>
         </button>
 
         <button
@@ -224,7 +199,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           }`}
         >
           <Bookmark className={`w-4 h-4 ${subTab === 'saved' ? 'text-[#38BDF8]' : ''}`} />
-          <span>Saved ({personalApps.length})</span>
+          <span>Saved (0)</span>
         </button>
 
         <button
@@ -246,107 +221,42 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       {/* Tab Content */}
       {subTab === 'apps' && (
         <div className="space-y-2.5 pt-1">
-          {websites.length === 0 ? (
-            <div className="py-10 flex flex-col items-center text-center">
-              <div className="w-12 h-12 rounded-full bg-slate-200 dark:bg-[#161B26] flex items-center justify-center text-slate-400">
-                <Grid2x2 className="w-5 h-5" />
-              </div>
-              <div className="mt-3 text-sm font-bold text-slate-900 dark:text-white">
-                No Apps Available Yet
-              </div>
-              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-[260px]">
-                Apps published to Mexi App Hub will appear here for quick access.
-              </div>
+          <div className="py-10 flex flex-col items-center text-center">
+            <div className="w-12 h-12 rounded-full bg-slate-200 dark:bg-[#161B26] flex items-center justify-center text-slate-400">
+              <Grid2x2 className="w-5 h-5" />
             </div>
-          ) : (
-            <div className="space-y-2">
-              {websites.slice(0, 6).map((site) => (
-                <button
-                  key={site.id}
-                  type="button"
-                  onClick={() => handleOpenApp(site)}
-                  className="w-full rounded-2xl bg-white dark:bg-[#111622] border border-slate-200/80 dark:border-[#1E2638] px-3.5 py-2.5 flex items-center justify-between gap-3 hover:border-slate-300 dark:hover:border-slate-700 transition-colors cursor-pointer"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className="w-9 h-9 rounded-xl flex items-center justify-center text-sm font-bold shrink-0"
-                      style={{
-                        backgroundColor: `${site.accentColor}22`,
-                        color: site.accentColor,
-                      }}
-                    >
-                      {site.name.charAt(0).toUpperCase()}
-                    </div>
-                    <div className="text-left min-w-0">
-                      <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                        {site.name}
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                        {extractDomainLabel(site.url)}
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    className={`px-2 py-0.5 rounded text-[9px] font-bold text-white shrink-0 ${
-                      site.tier === 'free' ? 'bg-emerald-600' : 'bg-violet-600'
-                    }`}
-                  >
-                    {site.tier.toUpperCase()}
-                  </span>
-                </button>
-              ))}
+            <div className="mt-3 text-sm font-bold text-slate-900 dark:text-white">
+              No Apps Listed Here
             </div>
-          )}
+            <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-[260px]">
+              Open the Apps tab anytime to browse and launch your apps.
+            </div>
+            {onSelectAppTab && (
+              <button
+                type="button"
+                onClick={onSelectAppTab}
+                className="mt-3 px-3.5 py-1.5 rounded-xl bg-white dark:bg-[#141923] border border-slate-200 dark:border-[#242C3D] text-xs font-semibold text-[#38BDF8] cursor-pointer"
+              >
+                Go to Apps
+              </button>
+            )}
+          </div>
         </div>
       )}
 
       {subTab === 'saved' && (
         <div className="space-y-2.5 pt-1">
-          {personalApps.length === 0 ? (
-            <div className="py-10 flex flex-col items-center text-center">
-              <div className="w-12 h-12 rounded-full bg-slate-200 dark:bg-[#161B26] flex items-center justify-center text-slate-400">
-                <Bookmark className="w-5 h-5" />
-              </div>
-              <div className="mt-3 text-sm font-bold text-slate-900 dark:text-white">
-                No Personal Bookmarks Yet
-              </div>
-              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-[260px]">
-                Websites you add personally via + in App Hub will appear here.
-              </div>
+          <div className="py-10 flex flex-col items-center text-center">
+            <div className="w-12 h-12 rounded-full bg-slate-200 dark:bg-[#161B26] flex items-center justify-center text-slate-400">
+              <Bookmark className="w-5 h-5" />
             </div>
-          ) : (
-            <div className="space-y-2">
-              {personalApps.map((site) => (
-                <button
-                  key={site.id}
-                  type="button"
-                  onClick={() => handleOpenApp(site)}
-                  className="w-full rounded-2xl bg-white dark:bg-[#111622] border border-slate-200/80 dark:border-[#1E2638] px-3.5 py-2.5 flex items-center justify-between gap-3 cursor-pointer"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className="w-9 h-9 rounded-xl flex items-center justify-center text-sm font-bold shrink-0"
-                      style={{
-                        backgroundColor: `${site.accentColor}22`,
-                        color: site.accentColor,
-                      }}
-                    >
-                      {site.name.charAt(0).toUpperCase()}
-                    </div>
-                    <div className="text-left min-w-0">
-                      <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                        {site.name}
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                        {extractDomainLabel(site.url)}
-                      </div>
-                    </div>
-                  </div>
-                  <span className="text-[11px] font-semibold text-[#38BDF8]">Open</span>
-                </button>
-              ))}
+            <div className="mt-3 text-sm font-bold text-slate-900 dark:text-white">
+              No Personal Bookmarks Yet
             </div>
-          )}
+            <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-[260px]">
+              Your personal profile bookmarks will appear here.
+            </div>
+          </div>
         </div>
       )}
 
