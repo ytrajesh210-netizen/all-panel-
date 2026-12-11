@@ -1,4 +1,4 @@
-export type TabKey = 'app_hub' | 'ai_chat' | 'mini_game' | 'profile';
+export type TabKey = 'home' | 'app_hub' | 'ai_chat' | 'mini_game' | 'profile';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
@@ -13,6 +13,12 @@ export interface SavedWebsite {
   accentColor: string;
   tier: AppTier;
   isStarter: boolean;
+}
+
+export interface HubVisibilitySettings {
+  hideAllApps: boolean;
+  hideFreeApps: boolean;
+  hidePaidApps: boolean;
 }
 
 export interface ChatMessage {

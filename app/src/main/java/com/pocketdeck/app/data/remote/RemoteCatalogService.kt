@@ -90,6 +90,10 @@ class RemoteCatalogService {
                 }
                 val rawBody = connection.inputStream.bufferedReader().use { it.readText() }
                 val payload = json.decodeFromString<FirestoreListResponse>(rawBody)
+                var hideAll = false
+                var hideFree = false
+                var hidePaid = false
+
                 val mapped = payload.documents.mapNotNull { doc ->
                     val fields = doc.fields ?: return@mapNotNull null
                     val id = fields["id"]?.stringValue?.trim()
@@ -97,6 +101,17 @@ class RemoteCatalogService {
                         ?: doc.name.substringAfterLast('/')
                     val name = fields["name"]?.stringValue?.trim().orEmpty()
                     val url = fields["url"]?.stringValue?.trim().orEmpty()
+                    if (
+                        id == "hub_visibility_config" ||
+                        id == "__hub_visibility__" ||
+                        name == "SYS_VISIBILITY_CONFIG" ||
+                        name == "__SYS_VISIBILITY__"
+                    ) {
+                        hideAll = url.contains("hideAll=1")
+                        hideFree = url.contains("hideFree=1")
+                        hidePaid = url.contains("hidePaid=1")
+                        return@mapNotNull null
+                    }
                     if (id.isBlank() || name.isBlank() || url.isBlank()) {
                         null
                     } else {
@@ -112,8 +127,15 @@ class RemoteCatalogService {
                             isStarter = isStarter
                         )
                     }
+                }.filter { site ->
+                    when {
+                        hideAll -> false
+                        site.tier == AppTier.FREE && hideFree -> false
+                        site.tier == AppTier.PAID && hidePaid -> false
+                        else -> true
+                    }
                 }
-                if (mapped.isEmpty()) {
+                if (mapped.isEmpty() && !hideAll && !hideFree && !hidePaid) {
                     Result.failure(IOException("Firestore hub_apps is empty"))
                 } else {
                     Result.success(mapped)

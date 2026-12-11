@@ -1,14 +1,8 @@
 import React, { useState } from 'react';
-import { Check, Copy, Pencil, Plus, ShieldCheck, Trash2, UploadCloud, X } from 'lucide-react';
-import { AppTier, SavedWebsite } from '../types';
-import {
-  createHubAppInCloud,
-  deleteHubAppFromCloud,
-  sanitizeHubAppId,
-  seedStarterAppsToCloud,
-  updateHubAppInCloud,
-} from '../services/hubAppsFirestore';
-import { extractDomainLabel, STARTER_WEBSITES, WEBSITE_ACCENT_PALETTE } from '../utils/storage';
+import { Copy, Eye, EyeOff, Pencil, ShieldCheck, Trash2, X } from 'lucide-react';
+import { HubVisibilitySettings, SavedWebsite } from '../types';
+import { deleteHubAppFromCloud } from '../services/hubAppsFirestore';
+import { extractDomainLabel } from '../utils/storage';
 
 const OWNER_FIRESTORE_RULES = `rules_version = '2';
 service cloud.firestore {
@@ -33,87 +27,56 @@ service cloud.firestore {
 interface AdminPanelModalProps {
   ownerEmail: string;
   cloudApps: SavedWebsite[];
+  visibility: HubVisibilitySettings;
+  onChangeVisibility: (next: HubVisibilitySettings) => Promise<void>;
+  onEditApp: (app: SavedWebsite) => void;
   onClose: () => void;
 }
 
 export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   ownerEmail,
   cloudApps,
+  visibility,
+  onChangeVisibility,
+  onEditApp,
   onClose,
 }) => {
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [name, setName] = useState('');
-  const [url, setUrl] = useState('');
-  const [tier, setTier] = useState<AppTier>('free');
-  const [accentColor, setAccentColor] = useState<string>(WEBSITE_ACCENT_PALETTE[1]);
   const [submitting, setSubmitting] = useState(false);
+  const [savingVisibilityKey, setSavingVisibilityKey] = useState<keyof HubVisibilitySettings | null>(
+    null
+  );
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const resetForm = () => {
-    setEditingId(null);
-    setName('');
-    setUrl('');
-    setTier('free');
-    setAccentColor(WEBSITE_ACCENT_PALETTE[1]);
-  };
+  const handleToggleVisibility = async (
+    key: 'hideFreeApps' | 'hidePaidApps',
+    label: string
+  ) => {
+    const nextValue = !visibility[key];
+    const nextSettings: HubVisibilitySettings = {
+      ...visibility,
+      hideAllApps: false,
+      [key]: nextValue,
+    };
 
-  const startEdit = (app: SavedWebsite) => {
-    setEditingId(app.id);
-    setName(app.name);
-    setUrl(app.url);
-    setTier(app.tier);
-    setAccentColor(app.accentColor || WEBSITE_ACCENT_PALETTE[1]);
-    setErrorMessage(null);
-    setStatusMessage(null);
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanUrl = url.trim();
-    if (!cleanUrl || !cleanUrl.includes('.')) {
-      setErrorMessage('Enter a valid website address (e.g. tradingview.com)');
-      return;
-    }
-
-    const cleanName = name.trim() || extractDomainLabel(cleanUrl);
-    setSubmitting(true);
+    setSavingVisibilityKey(key);
     setErrorMessage(null);
     setStatusMessage(null);
 
     try {
-      if (editingId) {
-        const existing = cloudApps.find((a) => a.id === editingId);
-        await updateHubAppInCloud(editingId, {
-          name: cleanName,
-          url: cleanUrl,
-          accentColor,
-          tier,
-          isStarter: existing?.isStarter ?? false,
-        });
-        setStatusMessage(`Updated "${cleanName}" for all users`);
-      } else {
-        await createHubAppInCloud({
-          name: cleanName,
-          url: cleanUrl,
-          accentColor,
-          tier,
-          isStarter: false,
-        });
-        setStatusMessage(`Published "${cleanName}" to all users`);
-      }
-      resetForm();
+      await onChangeVisibility(nextSettings);
+      setStatusMessage(`${label}: ${nextValue ? 'Hidden' : 'Visible'} live for all users`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.toLowerCase().includes('permission')) {
         setErrorMessage(
-          'Firestore Rules blocked write. Publish the Firestore Rules in Firebase Console first.'
+          'Firestore Rules blocked update. Publish the Firestore Rules in Firebase Console first.'
         );
       } else {
-        setErrorMessage('Failed to save app to cloud. Check connection and try again.');
+        setErrorMessage('Unable to update visibility right now. Check connection and try again.');
       }
     } finally {
-      setSubmitting(false);
+      setSavingVisibilityKey(null);
     }
   };
 
@@ -123,35 +86,49 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     setStatusMessage(null);
     try {
       await deleteHubAppFromCloud(app.id);
-      if (editingId === app.id) resetForm();
-      setStatusMessage(`Removed "${app.name}" from App Hub`);
-    } catch {
-      setErrorMessage('Unable to delete app. Check Firestore rules and connection.');
+      setStatusMessage(`Removed "${app.name}" from Apps Hub`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.toLowerCase().includes('permission')) {
+        setErrorMessage(
+          'Firestore Rules blocked delete. Publish the Firestore Rules in Firebase Console first.'
+        );
+      } else {
+        setErrorMessage('Unable to delete app. Check Firestore rules and connection.');
+      }
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleSeedStarters = async () => {
-    setSubmitting(true);
-    setErrorMessage(null);
-    setStatusMessage(null);
-    try {
-      const existingIds = new Set(cloudApps.map((a) => sanitizeHubAppId(a.id)));
-      const added = await seedStarterAppsToCloud(STARTER_WEBSITES, existingIds);
-      setStatusMessage(
-        added > 0
-          ? `Synced ${added} starter apps to cloud`
-          : 'All starter apps are already in cloud'
-      );
-    } catch {
-      setErrorMessage(
-        'Could not sync starter apps. Make sure Firestore Rules allow owner writes.'
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  const freeCount = cloudApps.filter((a) => a.tier === 'free').length;
+  const paidCount = cloudApps.filter((a) => a.tier === 'paid').length;
+
+  const visibilityControls: Array<{
+    key: 'hideFreeApps' | 'hidePaidApps';
+    title: string;
+    subtitle: string;
+    badge: string;
+    badgeClass: string;
+    active: boolean;
+  }> = [
+    {
+      key: 'hideFreeApps',
+      title: 'Hide Free Apps',
+      subtitle: `Hide Free Apps (${freeCount} apps)`,
+      badge: 'FREE',
+      badgeClass: 'bg-emerald-600/20 text-emerald-400',
+      active: visibility.hideFreeApps,
+    },
+    {
+      key: 'hidePaidApps',
+      title: 'Hide Paid Apps',
+      subtitle: `Hide Paid Apps (${paidCount} apps)`,
+      badge: 'PAID',
+      badgeClass: 'bg-violet-600/20 text-violet-300',
+      active: visibility.hidePaidApps,
+    },
+  ];
 
   return (
     <div
@@ -184,157 +161,117 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
-          <form
-            onSubmit={handleSubmit}
-            className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-4 space-y-3"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                {editingId ? 'Edit Published Website' : 'Add Website for All Users'}
-              </span>
-              {editingId && (
+          {errorMessage && (
+            <div className="rounded-xl bg-red-500/10 border border-red-500/30 px-3 py-2 space-y-2 text-xs text-red-400">
+              <div>{errorMessage}</div>
+              {errorMessage.toLowerCase().includes('firestore') && (
                 <button
                   type="button"
-                  onClick={resetForm}
-                  className="text-[11px] font-semibold text-slate-400 hover:text-slate-200 cursor-pointer"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(OWNER_FIRESTORE_RULES);
+                    setStatusMessage('Copied Firestore Rules! Paste & Publish in Firebase Console.');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-[11px] font-semibold text-red-200 cursor-pointer"
                 >
-                  Cancel Edit
+                  <Copy className="w-3 h-3" />
+                  Copy Firestore Rules
                 </button>
               )}
             </div>
+          )}
 
-            <div>
-              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
-                Website Name
-              </label>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. TradingView"
-                maxLength={80}
-                className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-violet-600"
-              />
+          {statusMessage && (
+            <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-3 py-2 text-xs text-emerald-400">
+              {statusMessage}
             </div>
+          )}
 
-            <div>
-              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
-                Website URL
-              </label>
-              <input
-                type="text"
-                value={url}
-                onChange={(e) => {
-                  setUrl(e.target.value);
-                  setErrorMessage(null);
-                }}
-                placeholder="tradingview.com"
-                maxLength={500}
-                className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-violet-600"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-[#14171F]">
-              {(['free', 'paid'] as AppTier[]).map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  onClick={() => setTier(item)}
-                  className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                    tier === item
-                      ? 'bg-white dark:bg-[#1B202B] text-slate-900 dark:text-white shadow-xs'
-                      : 'text-slate-500 dark:text-slate-400'
-                  }`}
-                >
-                  {item === 'free' ? 'Free App' : 'Paid App'}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex items-center justify-between gap-2 pt-1">
-              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                Badge Color
+          {/* Hide Apps Section (All / Free / Paid) */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                App Visibility Control
               </span>
-              <div className="flex items-center gap-1.5">
-                {WEBSITE_ACCENT_PALETTE.map((hex) => (
-                  <button
-                    key={hex}
-                    type="button"
-                    onClick={() => setAccentColor(hex)}
-                    className={`w-6 h-6 rounded-full flex items-center justify-center transition-transform cursor-pointer ${
-                      accentColor.toUpperCase() === hex.toUpperCase()
-                        ? 'scale-110 ring-2 ring-white'
-                        : 'opacity-75 hover:opacity-100'
-                    }`}
-                    style={{ backgroundColor: hex }}
-                    aria-label={`Select color ${hex}`}
-                  >
-                    {accentColor.toUpperCase() === hex.toUpperCase() && (
-                      <Check className="w-3.5 h-3.5 text-white" />
-                    )}
-                  </button>
-                ))}
-              </div>
+              <span className="text-[11px] font-medium text-slate-400">
+                Live for all users
+              </span>
             </div>
 
-            {errorMessage && (
-              <div className="rounded-xl bg-red-500/10 border border-red-500/30 px-3 py-2 space-y-2 text-xs text-red-400">
-                <div>{errorMessage}</div>
-                {errorMessage.toLowerCase().includes('firestore') && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(OWNER_FIRESTORE_RULES);
-                      setStatusMessage('Copied Firestore Rules! Paste & Publish in Firebase Console.');
-                    }}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-[11px] font-semibold text-red-200 cursor-pointer"
+            <div className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] divide-y divide-slate-200 dark:divide-[#282E3D] overflow-hidden">
+              {visibilityControls.map((item) => {
+                const isSaving = savingVisibilityKey === item.key;
+                const effectivelyHidden = item.active;
+                return (
+                  <div
+                    key={item.key}
+                    className="px-3.5 py-3 flex items-center justify-between gap-3"
                   >
-                    <Copy className="w-3 h-3" />
-                    Copy Firestore Rules
-                  </button>
-                )}
-              </div>
-            )}
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                          effectivelyHidden
+                            ? 'bg-amber-500/15 text-amber-400'
+                            : 'bg-emerald-500/15 text-emerald-400'
+                        }`}
+                      >
+                        {effectivelyHidden ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            {item.title}
+                          </span>
+                          <span
+                            className={`px-1.5 py-[1px] rounded text-[9px] font-bold ${item.badgeClass}`}
+                          >
+                            {item.badge}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {item.subtitle}
+                        </div>
+                      </div>
+                    </div>
 
-            {statusMessage && (
-              <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-3 py-2 text-xs text-emerald-400">
-                {statusMessage}
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full min-h-[44px] rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              {submitting
-                ? 'Publishing...'
-                : editingId
-                  ? 'Save Changes Live'
-                  : 'Publish Website to App Hub'}
-            </button>
-          </form>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={item.active}
+                      aria-label={item.title}
+                      disabled={isSaving}
+                      onClick={() => handleToggleVisibility(item.key, item.title)}
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
+                        item.active
+                          ? 'bg-amber-500'
+                          : 'bg-slate-300 dark:bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                          item.active ? 'translate-x-6' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
 
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 Live Cloud Websites ({cloudApps.length})
               </span>
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={handleSeedStarters}
-                className="text-[11px] font-semibold text-violet-400 hover:text-violet-300 inline-flex items-center gap-1 cursor-pointer"
-              >
-                <UploadCloud className="w-3.5 h-3.5" />
-                Sync Starters
-              </button>
             </div>
 
             {cloudApps.length === 0 ? (
-              <div className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-4 text-xs text-slate-500 dark:text-slate-400 text-center">
-                No websites published to Firestore yet. Add a website above or tap Sync Starters.
+              <div className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-5 text-xs text-slate-500 dark:text-slate-400 text-center">
+                No websites published yet. Use the + button in Apps Hub to add websites for all users.
               </div>
             ) : (
               <div className="space-y-2">
@@ -375,7 +312,8 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => startEdit(app)}
+                        disabled={submitting}
+                        onClick={() => onEditApp(app)}
                         className="p-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 cursor-pointer"
                         aria-label={`Edit ${app.name}`}
                       >
@@ -383,6 +321,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                       </button>
                       <button
                         type="button"
+                        disabled={submitting}
                         onClick={() => handleDelete(app)}
                         className="p-2 rounded-lg text-red-400 hover:text-red-300 hover:bg-red-950/40 cursor-pointer"
                         aria-label={`Delete ${app.name}`}

@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { Code2, Grid2x2, LayoutGrid, MessageSquareMore, UserRound, X } from 'lucide-react';
+import { Code2, Grid2x2, Home, LayoutGrid, MessageSquareMore, UserRound, X } from 'lucide-react';
 import { AppHubView } from './components/AppHubView';
 import { AiChatView } from './components/AiChatView';
 import { AuthGateView } from './components/AuthGateView';
+import { HomeView } from './components/HomeView';
 import { MiniGameView } from './components/MiniGameView';
 import { ProfileView } from './components/ProfileView';
 import { AndroidProjectExplorer } from './components/AndroidProjectExplorer';
@@ -14,14 +15,16 @@ import {
   signOutAccount,
   testFirestoreConnection,
 } from './firebase';
-import { subscribeToHubApps } from './services/hubAppsFirestore';
-import { AppTier, SavedWebsite, TabKey, UserProfile } from './types';
+import { saveHubVisibilityInCloud, subscribeToHubApps } from './services/hubAppsFirestore';
+import { AppTier, HubVisibilitySettings, SavedWebsite, TabKey, UserProfile } from './types';
 import {
   loadHighScore,
+  loadHubVisibility,
   loadProfile,
   loadWebsites,
   normalizeWebsiteUrl,
   saveHighScore,
+  saveHubVisibility,
   saveProfile,
   saveWebsites,
   STARTER_WEBSITES,
@@ -33,9 +36,10 @@ const TABS: Array<{
   label: string;
   Icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { key: 'app_hub', label: 'App Hub', Icon: LayoutGrid },
-  { key: 'ai_chat', label: 'AI Chat', Icon: MessageSquareMore },
-  { key: 'mini_game', label: 'Mini Game', Icon: Grid2x2 },
+  { key: 'home', label: 'Home', Icon: Home },
+  { key: 'mini_game', label: 'Game', Icon: Grid2x2 },
+  { key: 'ai_chat', label: 'Chat', Icon: MessageSquareMore },
+  { key: 'app_hub', label: 'Apps', Icon: LayoutGrid },
   { key: 'profile', label: 'Profile', Icon: UserRound },
 ];
 
@@ -43,6 +47,9 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('app_hub');
   const [localWebsites, setLocalWebsites] = useState<SavedWebsite[]>(() => loadWebsites());
   const [cloudApps, setCloudApps] = useState<SavedWebsite[]>([]);
+  const [hubVisibility, setHubVisibility] = useState<HubVisibilitySettings>(() =>
+    loadHubVisibility()
+  );
   const [hasCloudSnapshot, setHasCloudSnapshot] = useState(false);
   const [highScore, setHighScore] = useState<number>(() => loadHighScore());
   const [profile, setProfile] = useState<UserProfile>(() => loadProfile());
@@ -104,8 +111,10 @@ export default function App() {
       }
     });
 
-    const unsubscribeApps = subscribeToHubApps((apps) => {
+    const unsubscribeApps = subscribeToHubApps((apps, visibility) => {
       setCloudApps(apps);
+      setHubVisibility(visibility);
+      saveHubVisibility(visibility);
       setHasCloudSnapshot(true);
     });
 
@@ -116,19 +125,25 @@ export default function App() {
   }, [syncCatalogFromServer]);
 
   const websites = useMemo(() => {
-    if (!hasCloudSnapshot || cloudApps.length === 0) {
+    if (!hasCloudSnapshot) {
       return localWebsites;
     }
 
     const cloudIds = new Set(cloudApps.map((app) => app.id));
-    const cloudManagesStarters = cloudApps.some((app) => app.isStarter);
-    const starterPart = cloudManagesStarters
-      ? []
-      : localWebsites.filter((site) => site.isStarter && !cloudIds.has(site.id));
-    const customLocalPart = localWebsites.filter((site) => !site.isStarter && !cloudIds.has(site.id));
+    const customLocalPart = localWebsites.filter(
+      (site) => !site.isStarter && !cloudIds.has(site.id)
+    );
 
-    return [...starterPart, ...cloudApps, ...customLocalPart];
+    return [...cloudApps, ...customLocalPart];
   }, [cloudApps, hasCloudSnapshot, localWebsites]);
+
+  const visibleWebsites = useMemo(() => {
+    return websites.filter((site) => {
+      if (site.tier === 'free' && hubVisibility.hideFreeApps) return false;
+      if (site.tier === 'paid' && hubVisibility.hidePaidApps) return false;
+      return true;
+    });
+  }, [websites, hubVisibility]);
 
   useEffect(() => {
     const applyTheme = () => {
@@ -228,6 +243,19 @@ export default function App() {
     setActiveTab('app_hub');
   };
 
+  const handleChangeVisibility = async (next: HubVisibilitySettings) => {
+    const previous = hubVisibility;
+    setHubVisibility(next);
+    saveHubVisibility(next);
+    try {
+      await saveHubVisibilityInCloud(next);
+    } catch (err) {
+      setHubVisibility(previous);
+      saveHubVisibility(previous);
+      throw err;
+    }
+  };
+
   if (!authReady) {
     return (
       <div className="w-full min-h-[var(--app-vh,100svh)] bg-[#0A0C10] flex items-center justify-center">
@@ -293,10 +321,13 @@ export default function App() {
             )}
 
             <main className="flex-1 min-h-0 overflow-hidden flex flex-col">
+              {activeTab === 'home' && <HomeView />}
               {activeTab === 'app_hub' && (
                 <AppHubView
-                  websites={websites}
+                  websites={visibleWebsites}
                   cloudApps={cloudApps}
+                  visibility={hubVisibility}
+                  onChangeVisibility={handleChangeVisibility}
                   isOwner={isOwner}
                   ownerEmail={currentUser.email || ''}
                   onAddWebsite={handleAddWebsite}
@@ -311,7 +342,7 @@ export default function App() {
               {activeTab === 'profile' && (
                 <ProfileView
                   profile={profile}
-                  websites={websites}
+                  websites={visibleWebsites}
                   highScore={highScore}
                   currentUser={currentUser}
                   isOwner={isOwner}
@@ -324,7 +355,7 @@ export default function App() {
 
             <nav
               aria-label="Primary Navigation"
-              className="h-16 px-2 border-t border-slate-200/80 dark:border-[#282E3D] bg-white/95 dark:bg-[#14171F]/95 backdrop-blur-md grid grid-cols-4 items-center shrink-0"
+              className="h-16 px-1.5 border-t border-slate-200/80 dark:border-[#282E3D] bg-white/95 dark:bg-[#14171F]/95 backdrop-blur-md grid grid-cols-5 items-center shrink-0"
             >
               {TABS.map((tab) => {
                 const isActive = activeTab === tab.key;
@@ -337,7 +368,7 @@ export default function App() {
                     className="min-h-[48px] flex flex-col items-center justify-center gap-1 cursor-pointer group"
                   >
                     <span
-                      className={`px-4 py-1 rounded-full transition-colors ${
+                      className={`px-3 py-1 rounded-full transition-colors ${
                         isActive
                           ? 'bg-violet-100 dark:bg-violet-950 text-violet-700 dark:text-violet-300'
                           : 'text-slate-500 dark:text-slate-400 group-hover:text-slate-900 dark:group-hover:text-slate-200'
@@ -346,7 +377,7 @@ export default function App() {
                       <IconComp className="w-5 h-5" />
                     </span>
                     <span
-                      className={`text-[11px] font-medium leading-none ${
+                      className={`text-[10.5px] font-medium leading-none whitespace-nowrap ${
                         isActive
                           ? 'text-violet-700 dark:text-violet-300 font-semibold'
                           : 'text-slate-500 dark:text-slate-400'

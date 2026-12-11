@@ -1,21 +1,45 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Check,
   ChevronLeft,
+  Copy,
   ExternalLink,
   Plus,
-  RotateCcw,
   Search,
   ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
-import { AppTier, SavedWebsite } from '../types';
-import { extractDomainLabel } from '../utils/storage';
+import { createHubAppInCloud, updateHubAppInCloud } from '../services/hubAppsFirestore';
+import { AppTier, HubVisibilitySettings, SavedWebsite } from '../types';
+import { extractDomainLabel, WEBSITE_ACCENT_PALETTE } from '../utils/storage';
 import { AdminPanelModal } from './AdminPanelModal';
+
+const OWNER_FIRESTORE_RULES = `rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} { allow read, write: if false; }
+    function isOwner() {
+      return request.auth != null
+        && request.auth.token.email == 'ytrajesh210@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+    match /hub_apps/{appId} {
+      allow get, list: if true;
+      allow create, update, delete: if isOwner();
+    }
+  }
+}`;
 
 interface AppHubViewProps {
   websites: SavedWebsite[];
   cloudApps: SavedWebsite[];
+  visibility: HubVisibilitySettings;
+  onChangeVisibility: (next: HubVisibilitySettings) => Promise<void>;
   isOwner: boolean;
   ownerEmail: string;
   onAddWebsite: (name: string, url: string, tier: AppTier) => void;
@@ -26,18 +50,22 @@ interface AppHubViewProps {
 export const AppHubView: React.FC<AppHubViewProps> = ({
   websites,
   cloudApps,
+  visibility,
+  onChangeVisibility,
   isOwner,
   ownerEmail,
-  onAddWebsite,
   onRemoveWebsite,
-  onRestoreStarters,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [showAdminPanel, setShowAdminPanel] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [siteName, setSiteName] = useState('');
   const [siteUrl, setSiteUrl] = useState('');
   const [siteTier, setSiteTier] = useState<AppTier>('free');
+  const [accentColor, setAccentColor] = useState<string>(WEBSITE_ACCENT_PALETTE[1]);
+  const [submitting, setSubmitting] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [urlError, setUrlError] = useState<string | null>(null);
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const [activeWebSite, setActiveWebSite] = useState<SavedWebsite | null>(null);
@@ -58,6 +86,16 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
 
   const freeApps = filteredWebsites.filter((site) => site.tier === 'free');
   const paidApps = filteredWebsites.filter((site) => site.tier === 'paid');
+  const isFreeHidden = visibility.hideFreeApps;
+  const isPaidHidden = visibility.hidePaidApps;
+  const hiddenStatusLabel =
+    visibility.hideFreeApps && visibility.hidePaidApps
+      ? 'Free & Paid hidden'
+      : visibility.hideFreeApps
+        ? 'Free apps hidden'
+        : visibility.hidePaidApps
+          ? 'Paid apps hidden'
+          : null;
 
   const closeWebView = useCallback(() => {
     setActiveWebSite(null);
@@ -88,6 +126,33 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     };
   }, [activeWebSite, closeWebView]);
 
+  const resetPublishForm = (defaultTier: AppTier = 'free') => {
+    setEditingId(null);
+    setSiteName('');
+    setSiteUrl('');
+    setSiteTier(defaultTier);
+    setAccentColor(WEBSITE_ACCENT_PALETTE[1]);
+    setUrlError(null);
+    setStatusMessage(null);
+  };
+
+  const openAddModal = (defaultTier: AppTier = 'free') => {
+    resetPublishForm(defaultTier);
+    setShowAddDialog(true);
+  };
+
+  const openEditModal = (app: SavedWebsite) => {
+    setEditingId(app.id);
+    setSiteName(app.name);
+    setSiteUrl(app.url);
+    setSiteTier(app.tier);
+    setAccentColor(app.accentColor || WEBSITE_ACCENT_PALETTE[1]);
+    setUrlError(null);
+    setStatusMessage(null);
+    setShowAdminPanel(false);
+    setShowAddDialog(true);
+  };
+
   const handleOpenSite = (site: SavedWebsite) => {
     setMenuOpenId(null);
     if (window.MexiNative?.openWebsite) {
@@ -102,19 +167,54 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     setActiveWebSite(site);
   };
 
-  const handleCreateWebsite = (e: React.FormEvent) => {
+  const handlePublishWebsite = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedUrl = siteUrl.trim();
-    if (!trimmedUrl || !trimmedUrl.includes('.')) {
-      setUrlError('Enter a valid website address');
+    const cleanUrl = siteUrl.trim();
+    if (!cleanUrl || !cleanUrl.includes('.')) {
+      setUrlError('Enter a valid website address (e.g. tradingview.com)');
       return;
     }
-    onAddWebsite(siteName.trim() || extractDomainLabel(trimmedUrl), trimmedUrl, siteTier);
-    setSiteName('');
-    setSiteUrl('');
-    setSiteTier('free');
+
+    const cleanName = siteName.trim() || extractDomainLabel(cleanUrl);
+    setSubmitting(true);
     setUrlError(null);
-    setShowAddDialog(false);
+    setStatusMessage(null);
+
+    try {
+      if (editingId) {
+        const existing = cloudApps.find((a) => a.id === editingId);
+        await updateHubAppInCloud(editingId, {
+          name: cleanName,
+          url: cleanUrl,
+          accentColor,
+          tier: siteTier,
+          isStarter: existing?.isStarter ?? false,
+        });
+        setShowAddDialog(false);
+        resetPublishForm();
+      } else {
+        await createHubAppInCloud({
+          name: cleanName,
+          url: cleanUrl,
+          accentColor,
+          tier: siteTier,
+          isStarter: false,
+        });
+        setShowAddDialog(false);
+        resetPublishForm();
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.toLowerCase().includes('permission')) {
+        setUrlError(
+          'Firestore Rules blocked write. Publish the Firestore Rules in Firebase Console first.'
+        );
+      } else {
+        setUrlError('Failed to save app to cloud. Check connection and try again.');
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const startLongPress = (id: string) => {
@@ -208,12 +308,12 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
                 type="button"
                 onClick={() => {
                   setMenuOpenId(null);
-                  setShowAdminPanel(true);
+                  openEditModal(site);
                 }}
                 className="w-full px-3 py-2 text-left text-xs font-medium text-amber-400 hover:bg-amber-500/10 flex items-center gap-2 cursor-pointer"
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
-                Manage
+                Edit
               </button>
             )}
           </div>
@@ -228,28 +328,19 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
         <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
           Apps Hub
         </h2>
-        <div className="absolute right-3 flex items-center gap-1">
-          {websites.length < 4 && (
+        {isOwner && (
+          <div className="absolute right-3 flex items-center gap-1">
             <button
               type="button"
-              onClick={onRestoreStarters}
-              className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-              aria-label="Restore starter apps"
-              title="Restore starter apps"
+              onClick={() => openAddModal('free')}
+              className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              aria-label="Add Website for All Users"
+              title="Add Website for All Users"
             >
-              <RotateCcw className="w-4 h-4" />
+              <Plus className="w-5 h-5" />
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setShowAddDialog(true)}
-            className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-            aria-label="Add Website"
-            title="Add Website"
-          >
-            <Plus className="w-5 h-5" />
-          </button>
-        </div>
+          </div>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 pb-6 space-y-5">
@@ -294,7 +385,9 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
                   </span>
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  Add or manage websites for all users
+                  {hiddenStatusLabel
+                    ? `${hiddenStatusLabel} • Manage (${cloudApps.length})`
+                    : `Manage or delete published apps (${cloudApps.length})`}
                 </div>
               </div>
             </div>
@@ -319,20 +412,27 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
 
           {freeApps.length === 0 ? (
             <div className="rounded-2xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] px-4 py-3 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-              <span>No free apps match.</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setSiteTier('free');
-                  setShowAddDialog(true);
-                }}
-                className="font-semibold text-violet-500 cursor-pointer"
-              >
-                Add
-              </button>
+              <span>
+                {isFreeHidden
+                  ? isOwner
+                    ? 'Free apps are hidden.'
+                    : 'No free apps available.'
+                  : 'No free apps added yet.'}
+              </span>
+              {isOwner && !isFreeHidden && (
+                <button
+                  type="button"
+                  onClick={() => openAddModal('free')}
+                  className="font-semibold text-violet-500 cursor-pointer"
+                >
+                  Add
+                </button>
+              )}
             </div>
           ) : (
-            <div className="grid grid-cols-4 gap-x-2.5 gap-y-4">{freeApps.map(renderTile)}</div>
+            <div className="grid grid-cols-4 gap-x-2.5 gap-y-4">
+              {freeApps.map(renderTile)}
+            </div>
           )}
         </section>
 
@@ -353,46 +453,76 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
 
           {paidApps.length === 0 ? (
             <div className="rounded-2xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] px-4 py-3 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-              <span>No paid apps added yet.</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setSiteTier('paid');
-                  setShowAddDialog(true);
-                }}
-                className="font-semibold text-violet-500 cursor-pointer"
-              >
-                Add
-              </button>
+              <span>
+                {isPaidHidden
+                  ? isOwner
+                    ? 'Paid apps are hidden.'
+                    : 'No paid apps available.'
+                  : 'No paid apps added yet.'}
+              </span>
+              {isOwner && !isPaidHidden && (
+                <button
+                  type="button"
+                  onClick={() => openAddModal('paid')}
+                  className="font-semibold text-violet-500 cursor-pointer"
+                >
+                  Add
+                </button>
+              )}
             </div>
           ) : (
-            <div className="grid grid-cols-4 gap-x-2.5 gap-y-4">{paidApps.map(renderTile)}</div>
+            <div className="grid grid-cols-4 gap-x-2.5 gap-y-4">
+              {paidApps.map(renderTile)}
+            </div>
           )}
         </section>
       </div>
 
-      {showAddDialog && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] p-6 shadow-xl">
-            <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">Add Website</h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Save a site to Free Apps or Paid Apps. https:// is added automatically.
-            </p>
-            <form onSubmit={handleCreateWebsite} className="mt-4 space-y-3">
+      {isOwner && showAddDialog && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+          style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}
+        >
+          <div className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between gap-3">
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  {editingId ? 'Edit Published Website' : 'Add Website for All Users'}
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Publishes live to Apps Hub for everyone.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddDialog(false);
+                  resetPublishForm();
+                }}
+                className="min-w-[38px] min-h-[38px] rounded-xl flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handlePublishWebsite} className="space-y-3">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                   Website Name
                 </label>
                 <input
                   type="text"
                   value={siteName}
                   onChange={(e) => setSiteName(e.target.value)}
-                  placeholder="e.g. Hacker News"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-violet-600"
+                  placeholder="e.g. TradingView"
+                  maxLength={80}
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-violet-600"
                 />
               </div>
+
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                   Website URL
                 </label>
                 <input
@@ -402,52 +532,92 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
                     setSiteUrl(e.target.value);
                     setUrlError(null);
                   }}
-                  placeholder="news.ycombinator.com"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-violet-600"
+                  placeholder="tradingview.com"
+                  maxLength={500}
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-violet-600"
                 />
-                {urlError && (
-                  <p className="text-xs text-red-600 dark:text-red-400 mt-1">{urlError}</p>
-                )}
               </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  App Section
-                </label>
-                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0A0C10]">
-                  {(['free', 'paid'] as AppTier[]).map((tier) => (
+
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0A0C10]">
+                {(['free', 'paid'] as AppTier[]).map((tier) => (
+                  <button
+                    key={tier}
+                    type="button"
+                    onClick={() => setSiteTier(tier)}
+                    className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      siteTier === tier
+                        ? 'bg-white dark:bg-[#1B202B] text-slate-900 dark:text-white shadow-xs'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {tier === 'free' ? 'Free App' : 'Paid App'}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Badge Color
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {WEBSITE_ACCENT_PALETTE.map((hex) => (
                     <button
-                      key={tier}
+                      key={hex}
                       type="button"
-                      onClick={() => setSiteTier(tier)}
-                      className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                        siteTier === tier
-                          ? 'bg-white dark:bg-[#1B202B] text-slate-900 dark:text-white shadow-xs'
-                          : 'text-slate-500 dark:text-slate-400'
+                      onClick={() => setAccentColor(hex)}
+                      className={`w-6 h-6 rounded-full flex items-center justify-center transition-transform cursor-pointer ${
+                        accentColor.toUpperCase() === hex.toUpperCase()
+                          ? 'scale-110 ring-2 ring-white'
+                          : 'opacity-75 hover:opacity-100'
                       }`}
+                      style={{ backgroundColor: hex }}
+                      aria-label={`Select color ${hex}`}
                     >
-                      {tier === 'free' ? 'Free App' : 'Paid App'}
+                      {accentColor.toUpperCase() === hex.toUpperCase() && (
+                        <Check className="w-3.5 h-3.5 text-white" />
+                      )}
                     </button>
                   ))}
                 </div>
               </div>
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowAddDialog(false);
-                    setUrlError(null);
-                  }}
-                  className="min-h-[44px] px-4 rounded-xl text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="min-h-[44px] px-5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold cursor-pointer"
-                >
-                  Save
-                </button>
-              </div>
+
+              {urlError && (
+                <div className="rounded-xl bg-red-500/10 border border-red-500/30 px-3 py-2 space-y-2 text-xs text-red-400">
+                  <div>{urlError}</div>
+                  {urlError.toLowerCase().includes('firestore') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(OWNER_FIRESTORE_RULES);
+                        setStatusMessage('Copied Firestore Rules! Paste & Publish in Firebase Console.');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-[11px] font-semibold text-red-200 cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" />
+                      Copy Firestore Rules
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {statusMessage && (
+                <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-3 py-2 text-xs text-emerald-400">
+                  {statusMessage}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full min-h-[44px] rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                {submitting
+                  ? 'Publishing...'
+                  : editingId
+                    ? 'Save Changes Live'
+                    : 'Publish Website to App Hub'}
+              </button>
             </form>
           </div>
         </div>
@@ -493,7 +663,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
                 setEdgeSwipePull(0);
               }}
               onClick={closeWebView}
-              title="Swipe from side edge to return to App Hub"
+              title="Swipe from side edge to return to Apps Hub"
               className="absolute inset-y-0 left-0 w-7 z-10 cursor-w-resize flex items-center"
             >
               {edgeSwipePull > 8 && (
@@ -524,7 +694,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
                 edgeSwipeStart.current = null;
                 setEdgeSwipePull(0);
               }}
-              title="Swipe from right edge to return to App Hub"
+              title="Swipe from right edge to return to Apps Hub"
               className="absolute inset-y-0 right-0 w-7 z-10 cursor-e-resize"
             />
           </div>
@@ -535,6 +705,9 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
         <AdminPanelModal
           ownerEmail={ownerEmail}
           cloudApps={cloudApps}
+          visibility={visibility}
+          onChangeVisibility={onChangeVisibility}
+          onEditApp={openEditModal}
           onClose={() => setShowAdminPanel(false)}
         />
       )}

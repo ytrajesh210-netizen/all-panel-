@@ -1,9 +1,10 @@
-import { SavedWebsite, UserProfile } from '../types';
+import { HubVisibilitySettings, SavedWebsite, UserProfile } from '../types';
 
 const KEYS = {
-  WEBSITES: 'mexi_websites_v2',
+  WEBSITES: 'mexi_websites_v3',
   HIGH_SCORE: 'pocketdeck_2048_high_score_v1',
   PROFILE: 'mexi_profile_v2',
+  VISIBILITY: 'mexi_hub_visibility_v1',
 };
 
 export const WEBSITE_ACCENT_PALETTE = [
@@ -16,64 +17,13 @@ export const WEBSITE_ACCENT_PALETTE = [
   '#14B8A6',
 ];
 
-export const STARTER_WEBSITES: SavedWebsite[] = [
-  {
-    id: 'starter_wikipedia',
-    name: 'Wikipedia',
-    url: 'https://en.m.wikipedia.org',
-    accentColor: '#10B981',
-    tier: 'free',
-    isStarter: true,
-  },
-  {
-    id: 'starter_bbc',
-    name: 'BBC News',
-    url: 'https://www.bbc.com/news',
-    accentColor: '#EF4444',
-    tier: 'free',
-    isStarter: true,
-  },
-  {
-    id: 'starter_mdn',
-    name: 'MDN Docs',
-    url: 'https://developer.mozilla.org',
-    accentColor: '#3B82F6',
-    tier: 'free',
-    isStarter: true,
-  },
-  {
-    id: 'starter_wolfram',
-    name: 'WolframAlpha',
-    url: 'https://www.wolframalpha.com',
-    accentColor: '#8B5CF6',
-    tier: 'paid',
-    isStarter: true,
-  },
-  {
-    id: 'starter_github',
-    name: 'GitHub',
-    url: 'https://github.com',
-    accentColor: '#6366F1',
-    tier: 'paid',
-    isStarter: true,
-  },
-  {
-    id: 'starter_devdocs',
-    name: 'DevDocs',
-    url: 'https://devdocs.io',
-    accentColor: '#14B8A6',
-    tier: 'paid',
-    isStarter: true,
-  },
-  {
-    id: 'starter_figma',
-    name: 'Figma',
-    url: 'https://www.figma.com',
-    accentColor: '#F59E0B',
-    tier: 'paid',
-    isStarter: true,
-  },
-];
+export const STARTER_WEBSITES: SavedWebsite[] = [];
+
+export const DEFAULT_HUB_VISIBILITY: HubVisibilitySettings = {
+  hideAllApps: false,
+  hideFreeApps: false,
+  hidePaidApps: false,
+};
 
 export const DEFAULT_PROFILE: UserProfile = {
   name: 'Alex Rivera',
@@ -112,6 +62,25 @@ export function loadWebsites(): SavedWebsite[] {
 
 export function saveWebsites(websites: SavedWebsite[]): void {
   localStorage.setItem(KEYS.WEBSITES, JSON.stringify(websites));
+}
+
+export function loadHubVisibility(): HubVisibilitySettings {
+  try {
+    const raw = localStorage.getItem(KEYS.VISIBILITY);
+    if (!raw) return { ...DEFAULT_HUB_VISIBILITY };
+    const parsed = JSON.parse(raw) as Partial<HubVisibilitySettings>;
+    return {
+      hideAllApps: Boolean(parsed.hideAllApps),
+      hideFreeApps: Boolean(parsed.hideFreeApps),
+      hidePaidApps: Boolean(parsed.hidePaidApps),
+    };
+  } catch {
+    return { ...DEFAULT_HUB_VISIBILITY };
+  }
+}
+
+export function saveHubVisibility(settings: HubVisibilitySettings): void {
+  localStorage.setItem(KEYS.VISIBILITY, JSON.stringify(settings));
 }
 
 export function loadHighScore(): number {

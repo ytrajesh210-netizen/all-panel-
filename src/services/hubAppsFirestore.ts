@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   query,
@@ -11,10 +12,32 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { AppTier, SavedWebsite } from '../types';
-import { normalizeWebsiteUrl } from '../utils/storage';
+import { AppTier, HubVisibilitySettings, SavedWebsite } from '../types';
+import { DEFAULT_HUB_VISIBILITY, normalizeWebsiteUrl } from '../utils/storage';
 
 const COLLECTION_PATH = 'hub_apps';
+export const VISIBILITY_DOC_ID = 'hub_visibility_config';
+const VISIBILITY_DOC_NAME = 'SYS_VISIBILITY_CONFIG';
+
+function encodeVisibilityUrl(settings: HubVisibilitySettings): string {
+  const hideAll = settings.hideAllApps ? '1' : '0';
+  const hideFree = settings.hideFreeApps ? '1' : '0';
+  const hidePaid = settings.hidePaidApps ? '1' : '0';
+  return `https://visibility.mexi.local/?hideAll=${hideAll}&hideFree=${hideFree}&hidePaid=${hidePaid}`;
+}
+
+function decodeVisibilityUrl(rawUrl: string): HubVisibilitySettings {
+  try {
+    const parsed = new URL(rawUrl);
+    return {
+      hideAllApps: parsed.searchParams.get('hideAll') === '1',
+      hideFreeApps: parsed.searchParams.get('hideFree') === '1',
+      hidePaidApps: parsed.searchParams.get('hidePaid') === '1',
+    };
+  } catch {
+    return { ...DEFAULT_HUB_VISIBILITY };
+  }
+}
 
 export function sanitizeHubAppId(rawId?: string): string {
   const base = (rawId || `app_${Date.now()}`)
@@ -30,32 +53,41 @@ export function normalizeHexColor(color: string): string {
 }
 
 export function subscribeToHubApps(
-  onData: (apps: SavedWebsite[]) => void,
+  onData: (apps: SavedWebsite[], visibility: HubVisibilitySettings) => void,
   onError?: (err: unknown) => void
 ): () => void {
   const q = query(collection(db, COLLECTION_PATH), limit(100));
   return onSnapshot(
     q,
     (snapshot) => {
-      const apps: SavedWebsite[] = snapshot.docs
-        .map((docSnap) => {
-          const data = docSnap.data();
-          const name = typeof data.name === 'string' ? data.name.trim() : '';
-          const rawUrl = typeof data.url === 'string' ? data.url.trim() : '';
-          if (!name || !rawUrl) return null;
-          return {
-            id: typeof data.id === 'string' && data.id ? data.id : docSnap.id,
-            name: name.slice(0, 80),
-            url: normalizeWebsiteUrl(rawUrl).slice(0, 500),
-            accentColor: normalizeHexColor(
-              typeof data.accentColor === 'string' ? data.accentColor : '#7C3AED'
-            ),
-            tier: data.tier === 'paid' ? ('paid' as AppTier) : ('free' as AppTier),
-            isStarter: Boolean(data.isStarter),
-          };
-        })
-        .filter((item): item is SavedWebsite => item !== null);
-      onData(apps);
+      let visibility: HubVisibilitySettings = { ...DEFAULT_HUB_VISIBILITY };
+      const apps: SavedWebsite[] = [];
+
+      for (const docSnap of snapshot.docs) {
+        const data = docSnap.data();
+        const id = typeof data.id === 'string' && data.id ? data.id : docSnap.id;
+        const name = typeof data.name === 'string' ? data.name.trim() : '';
+        const rawUrl = typeof data.url === 'string' ? data.url.trim() : '';
+
+        if (docSnap.id === VISIBILITY_DOC_ID || id === VISIBILITY_DOC_ID || name === VISIBILITY_DOC_NAME) {
+          visibility = decodeVisibilityUrl(rawUrl);
+          continue;
+        }
+
+        if (!name || !rawUrl) continue;
+        apps.push({
+          id,
+          name: name.slice(0, 80),
+          url: normalizeWebsiteUrl(rawUrl).slice(0, 500),
+          accentColor: normalizeHexColor(
+            typeof data.accentColor === 'string' ? data.accentColor : '#7C3AED'
+          ),
+          tier: data.tier === 'paid' ? ('paid' as AppTier) : ('free' as AppTier),
+          isStarter: Boolean(data.isStarter),
+        });
+      }
+
+      onData(apps, visibility);
     },
     (error) => {
       const code = (error as { code?: string })?.code || '';
@@ -65,6 +97,33 @@ export function subscribeToHubApps(
       onError?.(error);
     }
   );
+}
+
+export async function saveHubVisibilityInCloud(settings: HubVisibilitySettings): Promise<void> {
+  const ref = doc(db, COLLECTION_PATH, VISIBILITY_DOC_ID);
+  const url = encodeVisibilityUrl(settings);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        url,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: VISIBILITY_DOC_ID,
+        name: VISIBILITY_DOC_NAME,
+        url,
+        accentColor: '#000000',
+        tier: 'free',
+        isStarter: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${COLLECTION_PATH}/${VISIBILITY_DOC_ID}`);
+  }
 }
 
 export async function createHubAppInCloud(input: {
