@@ -172,7 +172,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({ onSuccessDisplayName
           </div>
 
           {errorText && (
-            <div className="rounded-xl bg-red-500/10 border border-red-500/30 px-3.5 py-2.5 text-xs text-red-400 leading-relaxed">
+            <div className="rounded-xl bg-red-500/10 border border-red-500/30 px-3.5 py-2.5 text-xs text-red-400 leading-relaxed break-words overflow-hidden">
               {errorText}
             </div>
           )}

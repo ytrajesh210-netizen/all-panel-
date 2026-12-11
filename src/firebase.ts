@@ -166,6 +166,9 @@ export function formatAuthError(error: unknown): string {
     const gmsCode = codeMatch?.[1] || 'unknown';
     const apkSha1 = shaMatch?.[1] || 'unknown';
 
+    if (gmsCode === '12501') {
+      return '';
+    }
     if (gmsCode === '10') {
       return `SHA-1 mismatch (Code 10). APK SHA-1: ${apkSha1} — add this exact SHA-1 to com.pocketdeck.app in Firebase Console.`;
     }
