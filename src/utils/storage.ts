@@ -1,4 +1,10 @@
-import { HubVisibilitySettings, SavedWebsite, UserProfile } from '../types';
+import {
+  AccessDurationUnit,
+  HubVisibilitySettings,
+  SavedWebsite,
+  UserAccessGrant,
+  UserProfile,
+} from '../types';
 
 const KEYS = {
   WEBSITES: 'mexi_websites_v3',
@@ -53,6 +59,84 @@ export function extractDomainLabel(url: string): string {
       .replace(/^www\./i, '')
       .split('/')[0] || url
   );
+}
+
+export function normalizeAccessUsername(raw: string): string {
+  const trimmed = raw.trim().toLowerCase().replace(/^@+/, '');
+  const withoutDomain = trimmed.includes('@') ? trimmed.split('@')[0] : trimmed;
+  return withoutDomain.replace(/[^a-z0-9._-]/g, '');
+}
+
+export const LIFETIME_ACCESS_TIMESTAMP = 9_999_999_999_999;
+
+export function getRemainingAccessDays(expiresAt: number, now: number = Date.now()): number {
+  if (!Number.isFinite(expiresAt) || expiresAt <= now) return 0;
+  return Math.max(1, Math.ceil((expiresAt - now) / 86_400_000));
+}
+
+export function isLifetimeGrant(
+  grant: Pick<UserAccessGrant, 'expiresAt' | 'durationUnit'>
+): boolean {
+  return grant.durationUnit === 'lifetime' || grant.expiresAt >= LIFETIME_ACCESS_TIMESTAMP;
+}
+
+export function calculateExpiresAt(
+  unit: AccessDurationUnit,
+  value: number,
+  baseTime: number = Date.now()
+): number {
+  if (unit === 'lifetime') return LIFETIME_ACCESS_TIMESTAMP;
+  const safeVal = Math.max(1, Math.round(value || 1));
+  if (unit === 'minutes') {
+    return baseTime + Math.min(525_600, safeVal) * 60_000;
+  }
+  if (unit === 'months') {
+    return baseTime + Math.min(120, safeVal) * 30 * 86_400_000;
+  }
+  return baseTime + Math.min(3650, safeVal) * 86_400_000;
+}
+
+export function formatRemainingAccessLabel(
+  grant: UserAccessGrant,
+  now: number = Date.now()
+): { active: boolean; text: string; shortText: string } {
+  if (isLifetimeGrant(grant)) {
+    return { active: true, text: 'Lifetime', shortText: 'Lifetime' };
+  }
+  const diffMs = grant.expiresAt - now;
+  if (!Number.isFinite(diffMs) || diffMs <= 0) {
+    return { active: false, text: '0 minutes remaining', shortText: 'Expired' };
+  }
+  if (diffMs < 3_600_000) {
+    const mins = Math.max(1, Math.ceil(diffMs / 60_000));
+    return {
+      active: true,
+      text: `${mins} ${mins === 1 ? 'minute' : 'minutes'} remaining`,
+      shortText: `${mins}m left`,
+    };
+  }
+  if (diffMs < 86_400_000) {
+    const hrs = Math.max(1, Math.ceil(diffMs / 3_600_000));
+    return {
+      active: true,
+      text: `${hrs} ${hrs === 1 ? 'hour' : 'hours'} remaining`,
+      shortText: `${hrs}h left`,
+    };
+  }
+  if (grant.durationUnit === 'months' && diffMs >= 28 * 86_400_000) {
+    const months = Math.max(1, Math.ceil(diffMs / (30 * 86_400_000)));
+    return {
+      active: true,
+      text: `${months} ${months === 1 ? 'month' : 'months'} remaining`,
+      shortText: `${months}mo left`,
+    };
+  }
+  const days = Math.max(1, Math.ceil(diffMs / 86_400_000));
+  return {
+    active: true,
+    text: `${days} ${days === 1 ? 'day' : 'days'} remaining`,
+    shortText: `${days}d left`,
+  };
 }
 
 export function loadWebsites(): SavedWebsite[] {

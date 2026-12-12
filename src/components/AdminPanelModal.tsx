@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Check,
+  Clock,
   Copy,
   Eye,
   EyeOff,
@@ -10,16 +11,29 @@ import {
   RefreshCw,
   ShieldCheck,
   Trash2,
+  UserCheck,
   X,
 } from 'lucide-react';
-import { HubVisibilitySettings, SavedWebsite } from '../types';
-import { deleteHubAppFromCloud } from '../services/hubAppsFirestore';
+import {
+  AccessDurationUnit,
+  HubVisibilitySettings,
+  SavedWebsite,
+  UserAccessGrant,
+} from '../types';
+import {
+  deleteHubAppFromCloud,
+  grantUserAccessInCloud,
+  revokeUserAccessFromCloud,
+} from '../services/hubAppsFirestore';
 import {
   DEFAULT_PAID_PASSCODE,
   extractDomainLabel,
+  formatRemainingAccessLabel,
   generateRandomSixDigitPin,
   hashPaidPasscode,
+  isLifetimeGrant,
   loadOwnerAppPins,
+  normalizeAccessUsername,
   saveOwnerAppPinHint,
 } from '../utils/storage';
 
@@ -47,6 +61,7 @@ interface AdminPanelModalProps {
   ownerEmail: string;
   cloudApps: SavedWebsite[];
   appPinHashes: Record<string, string>;
+  userAccessGrants: Record<string, UserAccessGrant>;
   visibility: HubVisibilitySettings;
   onChangeVisibility: (next: HubVisibilitySettings) => Promise<void>;
   onSaveAppPasscode: (appId: string, pinHash: string) => Promise<void>;
@@ -58,6 +73,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   ownerEmail,
   cloudApps,
   appPinHashes,
+  userAccessGrants,
   visibility,
   onChangeVisibility,
   onSaveAppPasscode,
@@ -74,6 +90,12 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     loadOwnerAppPins()
   );
   const [copiedPinAppId, setCopiedPinAppId] = useState<string | null>(null);
+  const [grantUsernameInput, setGrantUsernameInput] = useState('');
+  const [grantDurationUnit, setGrantDurationUnit] = useState<AccessDurationUnit>('days');
+  const [grantDurationValue, setGrantDurationValue] = useState('7');
+  const [grantAllPaid, setGrantAllPaid] = useState(true);
+  const [grantAppIds, setGrantAppIds] = useState<string[]>([]);
+  const [savingAccessUser, setSavingAccessUser] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -167,6 +189,108 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   };
 
   const paidAppsList = cloudApps.filter((a) => a.tier === 'paid');
+  const accessGrantsList = Object.values(userAccessGrants).sort((a, b) => b.expiresAt - a.expiresAt);
+
+  const handleSelectGrantUnit = (unit: AccessDurationUnit) => {
+    setGrantDurationUnit(unit);
+    if (unit === 'minutes') setGrantDurationValue('30');
+    else if (unit === 'days') setGrantDurationValue('7');
+    else if (unit === 'months') setGrantDurationValue('1');
+  };
+
+  const handleGrantUsernameAccess = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanUser = normalizeAccessUsername(grantUsernameInput);
+    if (!cleanUser) {
+      setErrorMessage('Paste a valid user @username (e.g. @rahul123).');
+      return;
+    }
+    const parsedValue =
+      grantDurationUnit === 'lifetime' ? 1 : Number.parseInt(grantDurationValue, 10);
+    if (grantDurationUnit !== 'lifetime' && (!Number.isFinite(parsedValue) || parsedValue <= 0)) {
+      setErrorMessage(`Enter valid ${grantDurationUnit} (at least 1).`);
+      return;
+    }
+    if (!grantAllPaid && grantAppIds.length === 0) {
+      setErrorMessage('Select at least one Paid app or choose All Paid Apps.');
+      return;
+    }
+
+    setSavingAccessUser(cleanUser);
+    setErrorMessage(null);
+    setStatusMessage(null);
+
+    try {
+      await grantUserAccessInCloud({
+        username: cleanUser,
+        unit: grantDurationUnit,
+        value: parsedValue,
+        appIds: grantAllPaid ? ['all'] : grantAppIds,
+      });
+      setGrantUsernameInput('');
+      setStatusMessage(
+        grantDurationUnit === 'lifetime'
+          ? `@${cleanUser} granted Lifetime access`
+          : `@${cleanUser} granted ${parsedValue} ${grantDurationUnit} access`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.toLowerCase().includes('permission')) {
+        setErrorMessage(
+          'Firestore Rules blocked update. Publish the Firestore Rules in Firebase Console first.'
+        );
+      } else {
+        setErrorMessage(`Unable to grant access to @${cleanUser}. Check connection.`);
+      }
+    } finally {
+      setSavingAccessUser(null);
+    }
+  };
+
+  const handleExtendUserAccess = async (grant: UserAccessGrant) => {
+    if (isLifetimeGrant(grant)) return;
+    const now = Date.now();
+    const baseTime = Math.max(now, grant.expiresAt);
+    const addUnit: AccessDurationUnit =
+      grant.durationUnit === 'minutes'
+        ? 'minutes'
+        : grant.durationUnit === 'months'
+          ? 'months'
+          : 'days';
+    const addVal = addUnit === 'minutes' ? 30 : addUnit === 'months' ? 1 : 7;
+
+    setSavingAccessUser(grant.username);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      await grantUserAccessInCloud({
+        username: grant.username,
+        unit: addUnit,
+        value: addVal,
+        appIds: grant.appIds,
+        baseTime,
+      });
+      setStatusMessage(`Extended @${grant.username} by +${addVal} ${addUnit}`);
+    } catch {
+      setErrorMessage(`Unable to extend access for @${grant.username}.`);
+    } finally {
+      setSavingAccessUser(null);
+    }
+  };
+
+  const handleRevokeUserAccess = async (username: string) => {
+    setSavingAccessUser(username);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      await revokeUserAccessFromCloud(username);
+      setStatusMessage(`Removed access for @${username}`);
+    } catch {
+      setErrorMessage(`Unable to remove access for @${username}.`);
+    } finally {
+      setSavingAccessUser(null);
+    }
+  };
 
   const freeCount = cloudApps.filter((a) => a.tier === 'free').length;
   const paidCount = cloudApps.filter((a) => a.tier === 'paid').length;
@@ -327,6 +451,235 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                 );
               })}
             </div>
+          </div>
+
+          {/* Per-Username Timed Access Grants */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                User Access by @username ({accessGrantsList.length})
+              </span>
+              <span className="text-[11px] font-medium text-emerald-400">
+                Separate per user
+              </span>
+            </div>
+
+            <form
+              onSubmit={handleGrantUsernameAccess}
+              className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-3.5 space-y-3"
+            >
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <UserCheck className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={grantUsernameInput}
+                    onChange={(e) => setGrantUsernameInput(e.target.value)}
+                    placeholder="Paste @username (e.g. @rahul123)"
+                    className="w-full min-h-[38px] pl-8 pr-2.5 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+                {grantDurationUnit !== 'lifetime' && (
+                  <div className="relative w-20">
+                    <Clock className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="number"
+                      min={1}
+                      max={grantDurationUnit === 'minutes' ? 525600 : grantDurationUnit === 'months' ? 120 : 3650}
+                      value={grantDurationValue}
+                      onChange={(e) => setGrantDurationValue(e.target.value)}
+                      aria-label="Duration value"
+                      className="w-full min-h-[38px] pl-6 pr-2 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500 tabular-nums"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D]">
+                {(
+                  [
+                    { id: 'minutes', label: 'Minutes' },
+                    { id: 'days', label: 'Days' },
+                    { id: 'months', label: 'Months' },
+                    { id: 'lifetime', label: 'Lifetime' },
+                  ] as Array<{ id: AccessDurationUnit; label: string }>
+                ).map((u) => (
+                  <button
+                    key={u.id}
+                    type="button"
+                    onClick={() => handleSelectGrantUnit(u.id)}
+                    className={`min-h-[32px] rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                      grantDurationUnit === u.id
+                        ? 'bg-emerald-500 text-black'
+                        : 'text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {u.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                {grantDurationUnit === 'lifetime' ? (
+                  <span className="text-[11px] font-medium text-emerald-400">
+                    Never expires · Unlimited access
+                  </span>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    {(grantDurationUnit === 'minutes'
+                      ? [
+                          { v: '10', l: '10m' },
+                          { v: '30', l: '30m' },
+                          { v: '60', l: '60m' },
+                          { v: '120', l: '120m' },
+                        ]
+                      : grantDurationUnit === 'months'
+                        ? [
+                            { v: '1', l: '1mo' },
+                            { v: '3', l: '3mo' },
+                            { v: '6', l: '6mo' },
+                            { v: '12', l: '12mo' },
+                          ]
+                        : [
+                            { v: '1', l: '1d' },
+                            { v: '7', l: '7d' },
+                            { v: '15', l: '15d' },
+                            { v: '30', l: '30d' },
+                          ]
+                    ).map((preset) => (
+                      <button
+                        key={preset.v}
+                        type="button"
+                        onClick={() => setGrantDurationValue(preset.v)}
+                        className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold transition-colors cursor-pointer tabular-nums ${
+                          grantDurationValue === preset.v
+                            ? 'bg-emerald-500 text-black'
+                            : 'bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-slate-500 dark:text-slate-300'
+                        }`}
+                      >
+                        {preset.l}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setGrantAllPaid((v) => !v)}
+                  className={`px-2.5 py-1 rounded-lg text-[10.5px] font-semibold transition-colors cursor-pointer shrink-0 ${
+                    grantAllPaid
+                      ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/35'
+                      : 'bg-violet-500/15 text-violet-300 border border-violet-500/35'
+                  }`}
+                >
+                  {grantAllPaid ? 'All Paid Apps' : 'Selected Apps'}
+                </button>
+              </div>
+
+              {!grantAllPaid && paidAppsList.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {paidAppsList.map((app) => {
+                    const selected = grantAppIds.includes(app.id);
+                    return (
+                      <button
+                        key={app.id}
+                        type="button"
+                        onClick={() =>
+                          setGrantAppIds((prev) =>
+                            prev.includes(app.id)
+                              ? prev.filter((id) => id !== app.id)
+                              : [...prev, app.id]
+                          )
+                        }
+                        className={`px-2.5 py-1 rounded-lg text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-violet-600 text-white'
+                            : 'bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-slate-500 dark:text-slate-300'
+                        }`}
+                      >
+                        {app.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={Boolean(savingAccessUser)}
+                className="w-full min-h-[38px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer transition-colors"
+              >
+                {savingAccessUser ? 'Saving Access...' : 'Grant User Access'}
+              </button>
+            </form>
+
+            {accessGrantsList.length > 0 && (
+              <div className="space-y-2">
+                {accessGrantsList.map((grant) => {
+                  const status = formatRemainingAccessLabel(grant);
+                  const lifetime = isLifetimeGrant(grant);
+                  const extendLabel =
+                    grant.durationUnit === 'minutes'
+                      ? '+30m'
+                      : grant.durationUnit === 'months'
+                        ? '+1mo'
+                        : '+7d';
+                  const scopeLabel = grant.appIds.includes('all')
+                    ? 'All Paid Apps'
+                    : grant.appIds
+                        .map((id) => cloudApps.find((a) => a.id === id)?.name || id)
+                        .join(', ');
+                  return (
+                    <div
+                      key={grant.username}
+                      className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] px-3.5 py-2.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            @{grant.username}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold tabular-nums ${
+                              status.active
+                                ? 'bg-emerald-500/15 text-emerald-400'
+                                : 'bg-red-500/15 text-red-400'
+                            }`}
+                          >
+                            {status.shortText}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                          {scopeLabel}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        {!lifetime && (
+                          <button
+                            type="button"
+                            disabled={savingAccessUser === grant.username}
+                            onClick={() => handleExtendUserAccess(grant)}
+                            className="px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-[10.5px] font-semibold text-emerald-400 cursor-pointer"
+                          >
+                            {extendLabel}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={savingAccessUser === grant.username}
+                          onClick={() => handleRevokeUserAccess(grant.username)}
+                          className="p-1.5 rounded-lg text-red-400 hover:bg-red-950/40 cursor-pointer"
+                          aria-label={`Remove access for @${grant.username}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Separate Per-App Paid Passcodes */}

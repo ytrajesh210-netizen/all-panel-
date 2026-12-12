@@ -20,7 +20,14 @@ import {
   saveHubVisibilityInCloud,
   subscribeToHubApps,
 } from './services/hubAppsFirestore';
-import { AppTier, HubVisibilitySettings, SavedWebsite, TabKey, UserProfile } from './types';
+import {
+  AppTier,
+  HubVisibilitySettings,
+  SavedWebsite,
+  TabKey,
+  UserAccessGrant,
+  UserProfile,
+} from './types';
 import {
   generateRandomSixDigitPin,
   hashPaidPasscode,
@@ -28,6 +35,7 @@ import {
   loadHubVisibility,
   loadProfile,
   loadWebsites,
+  normalizeAccessUsername,
   normalizeWebsiteUrl,
   saveHighScore,
   saveHubVisibility,
@@ -55,6 +63,7 @@ export default function App() {
   const [localWebsites, setLocalWebsites] = useState<SavedWebsite[]>(() => loadWebsites());
   const [cloudApps, setCloudApps] = useState<SavedWebsite[]>([]);
   const [appPinHashes, setAppPinHashes] = useState<Record<string, string>>({});
+  const [userAccessGrants, setUserAccessGrants] = useState<Record<string, UserAccessGrant>>({});
   const [hubVisibility, setHubVisibility] = useState<HubVisibilitySettings>(() =>
     loadHubVisibility()
   );
@@ -120,13 +129,16 @@ export default function App() {
       }
     });
 
-    const unsubscribeApps = subscribeToHubApps((apps, visibility, nextPinHashes) => {
-      setCloudApps(apps);
-      setAppPinHashes(nextPinHashes);
-      setHubVisibility(visibility);
-      saveHubVisibility(visibility);
-      setHasCloudSnapshot(true);
-    });
+    const unsubscribeApps = subscribeToHubApps(
+      (apps, visibility, nextPinHashes, nextAccessGrants) => {
+        setCloudApps(apps);
+        setAppPinHashes(nextPinHashes);
+        setUserAccessGrants(nextAccessGrants);
+        setHubVisibility(visibility);
+        saveHubVisibility(visibility);
+        setHasCloudSnapshot(true);
+      }
+    );
 
     return () => {
       unsubscribeAuth();
@@ -371,6 +383,10 @@ export default function App() {
                   websites={visibleWebsites}
                   cloudApps={cloudApps}
                   appPinHashes={appPinHashes}
+                  userAccessGrants={userAccessGrants}
+                  currentUserAccess={
+                    userAccessGrants[normalizeAccessUsername(currentUser.email || '')] || null
+                  }
                   visibility={hubVisibility}
                   onChangeVisibility={handleChangeVisibility}
                   onSaveAppPasscode={handleSaveAppPasscode}
@@ -393,6 +409,9 @@ export default function App() {
                   highScore={highScore}
                   currentUser={currentUser}
                   isOwner={isOwner}
+                  userAccessGrant={
+                    userAccessGrants[normalizeAccessUsername(currentUser.email || '')] || null
+                  }
                   onSignOut={handleSignOut}
                   onUpdateProfile={handleUpdateProfile}
                   onSelectAppTab={() => setActiveTab('app_hub')}

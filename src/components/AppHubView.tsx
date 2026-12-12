@@ -22,11 +22,17 @@ import {
   deleteAppPasscodeFromCloud,
   updateHubAppInCloud,
 } from '../services/hubAppsFirestore';
-import { AppTier, HubVisibilitySettings, SavedWebsite } from '../types';
+import {
+  AppTier,
+  HubVisibilitySettings,
+  SavedWebsite,
+  UserAccessGrant,
+} from '../types';
 import {
   extractDomainLabel,
   generateRandomSixDigitPin,
   hashPaidPasscode,
+  isLifetimeGrant,
   loadOwnerAppPins,
   loadUnlockedPaidApps,
   resolvePaidPasscodeHash,
@@ -61,6 +67,8 @@ interface AppHubViewProps {
   websites: SavedWebsite[];
   cloudApps: SavedWebsite[];
   appPinHashes: Record<string, string>;
+  userAccessGrants: Record<string, UserAccessGrant>;
+  currentUserAccess: UserAccessGrant | null;
   visibility: HubVisibilitySettings;
   onChangeVisibility: (next: HubVisibilitySettings) => Promise<void>;
   onSaveAppPasscode: (appId: string, pinHash: string) => Promise<void>;
@@ -76,6 +84,8 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   websites,
   cloudApps,
   appPinHashes,
+  userAccessGrants,
+  currentUserAccess,
   visibility,
   onChangeVisibility,
   onSaveAppPasscode,
@@ -222,6 +232,16 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   const handleOpenSite = (site: SavedWebsite) => {
     setMenuOpenId(null);
     if (site.tier === 'paid' || Boolean(appPinHashes[site.id])) {
+      const hasActiveTimedAccess = Boolean(
+        currentUserAccess &&
+          (isLifetimeGrant(currentUserAccess) || currentUserAccess.expiresAt > Date.now()) &&
+          (currentUserAccess.appIds.includes('all') ||
+            currentUserAccess.appIds.includes(site.id))
+      );
+      if (hasActiveTimedAccess) {
+        launchSiteDirect(site);
+        return;
+      }
       const expectedHash = resolvePaidPasscodeHash(site.id, appPinHashes, visibility);
       if (unlockedApps[site.id] === expectedHash) {
         launchSiteDirect(site);
@@ -1041,6 +1061,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
           ownerEmail={ownerEmail}
           cloudApps={cloudApps}
           appPinHashes={appPinHashes}
+          userAccessGrants={userAccessGrants}
           visibility={visibility}
           onChangeVisibility={onChangeVisibility}
           onSaveAppPasscode={onSaveAppPasscode}

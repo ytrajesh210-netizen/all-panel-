@@ -22,6 +22,16 @@ export interface HubVisibilitySettings {
   paidPasscodeHash?: string;
 }
 
+export type AccessDurationUnit = 'minutes' | 'days' | 'months' | 'lifetime';
+
+export interface UserAccessGrant {
+  username: string;
+  expiresAt: number;
+  durationUnit: AccessDurationUnit;
+  durationValue: number;
+  appIds: string[];
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'model';
