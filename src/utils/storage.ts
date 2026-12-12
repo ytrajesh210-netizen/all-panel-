@@ -13,6 +13,7 @@ const KEYS = {
   VISIBILITY: 'mexi_hub_visibility_v1',
   OWNER_PIN_HINT: 'mexi_owner_pin_hint_v1',
   OWNER_APP_PINS: 'mexi_owner_app_pins_v1',
+  OWNER_USER_PINS: 'mexi_owner_user_pins_v1',
   UNLOCKED_PAID_APPS: 'mexi_unlocked_paid_apps_v1',
   PINNED_APPS: 'mexi_pinned_apps_v1',
 };
@@ -257,6 +258,23 @@ export function resolvePaidPasscodeHash(
   return hashPaidPasscode(DEFAULT_PAID_PASSCODE);
 }
 
+export function resolveUserPasscodeHash(
+  appId: string,
+  isOwner: boolean,
+  currentUserAccess: UserAccessGrant | null,
+  appPinHashes: Record<string, string>,
+  visibility: HubVisibilitySettings
+): string {
+  const perApp = appPinHashes[appId];
+  if (isAppPinRevoked(perApp)) {
+    return perApp;
+  }
+  if (!isOwner && currentUserAccess?.pinHash) {
+    return currentUserAccess.pinHash;
+  }
+  return resolvePaidPasscodeHash(appId, appPinHashes, visibility);
+}
+
 export function verifyPaidPasscode(entered: string, storedHash?: string): boolean {
   if (isAppPinRevoked(storedHash)) return false;
   const clean = entered.trim();
@@ -410,6 +428,41 @@ export function saveOwnerAppPinHint(appId: string, pin: string): Record<string, 
   }
   try {
     localStorage.setItem(KEYS.OWNER_APP_PINS, JSON.stringify(current));
+  } catch {
+    // Ignore storage errors
+  }
+  return current;
+}
+
+export function loadOwnerUserPins(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(KEYS.OWNER_USER_PINS);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'string' && v.trim()) {
+        clean[normalizeAccessUsername(k)] = v.trim();
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export function saveOwnerUserPinHint(username: string, pin: string): Record<string, string> {
+  const cleanUser = normalizeAccessUsername(username);
+  const current = loadOwnerUserPins();
+  if (cleanUser) {
+    if (pin.trim()) {
+      current[cleanUser] = pin.trim();
+    } else {
+      delete current[cleanUser];
+    }
+  }
+  try {
+    localStorage.setItem(KEYS.OWNER_USER_PINS, JSON.stringify(current));
   } catch {
     // Ignore storage errors
   }

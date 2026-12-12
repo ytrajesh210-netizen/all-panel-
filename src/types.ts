@@ -31,6 +31,7 @@ export interface UserAccessGrant {
   durationUnit: AccessDurationUnit;
   durationValue: number;
   appIds: string[];
+  pinHash?: string;
 }
 
 export interface ChatMessage {

@@ -42,6 +42,7 @@ import {
   normalizeAccessUsername,
   normalizeWebsiteUrl,
   removeUnlockedPaidApp,
+  resolveUserPasscodeHash,
   saveHighScore,
   saveHubVisibility,
   saveOwnerAppPinHint,
@@ -85,6 +86,7 @@ export default function App() {
   const provisionedPinIdsRef = useRef<Set<string>>(new Set());
   const wasTimedAccessActiveRef = useRef(false);
   const prevPinHashesRef = useRef<Record<string, string> | null>(null);
+  const prevUserPinHashRef = useRef<string | null | undefined>(undefined);
 
   const syncCatalogFromServer = useCallback(async () => {
     try {
@@ -165,6 +167,7 @@ export default function App() {
     if (!currentUser) {
       wasTimedAccessActiveRef.current = false;
       prevPinHashesRef.current = null;
+      prevUserPinHashRef.current = undefined;
       return;
     }
     if (isOwner || !currentUserAccess || isLifetimeGrant(currentUserAccess)) return;
@@ -204,14 +207,42 @@ export default function App() {
   }, [currentUser, currentUserAccess, hasCloudSnapshot, isOwner, nowMs]);
 
   useEffect(() => {
+    if (!currentUser || !hasCloudSnapshot || isOwner) return;
+    const nextPinHash = currentUserAccess?.pinHash || null;
+    if (prevUserPinHashRef.current === undefined) {
+      prevUserPinHashRef.current = nextPinHash;
+      return;
+    }
+    if (prevUserPinHashRef.current !== nextPinHash) {
+      const unlockedMap = loadUnlockedPaidApps(currentUser.uid);
+      const hadUnlocked = Object.keys(unlockedMap).length > 0;
+      for (const appId of Object.keys(unlockedMap)) {
+        removeUnlockedPaidApp(currentUser.uid, appId);
+      }
+      if (hadUnlocked || isAppPinRevoked(nextPinHash || undefined)) {
+        window.MexiNative?.closeLiveShell?.();
+        setSessionNotice('Passcode deleted or updated by admin. Returned to Apps Hub.');
+        setActiveTab('app_hub');
+      }
+    }
+    prevUserPinHashRef.current = nextPinHash;
+  }, [currentUser, currentUserAccess?.pinHash, hasCloudSnapshot, isOwner]);
+
+  useEffect(() => {
     if (!currentUser || !hasCloudSnapshot) return;
     const prevPins = prevPinHashesRef.current;
     const unlockedMap = loadUnlockedPaidApps(currentUser.uid);
 
     if (prevPins === null) {
       for (const [appId, savedHash] of Object.entries(unlockedMap)) {
-        const currentHash = appPinHashes[appId];
-        if (isAppPinRevoked(currentHash) || (currentHash && currentHash !== savedHash)) {
+        const expectedHash = resolveUserPasscodeHash(
+          appId,
+          isOwner,
+          currentUserAccess,
+          appPinHashes,
+          hubVisibility
+        );
+        if (isAppPinRevoked(expectedHash) || expectedHash !== savedHash) {
           removeUnlockedPaidApp(currentUser.uid, appId);
         }
       }
@@ -225,11 +256,15 @@ export default function App() {
       const prevHash = prevPins[appId];
       const nextHash = appPinHashes[appId];
       if (prevHash !== nextHash) {
-        const hadUnlocked = Boolean(unlockedMap[appId]);
-        if (hadUnlocked || isAppPinRevoked(nextHash)) {
-          removeUnlockedPaidApp(currentUser.uid, appId);
-          if (!isOwner && (hadUnlocked || isAppPinRevoked(nextHash))) {
-            revokedForUser = true;
+        const hasPersonalPin = !isOwner && Boolean(currentUserAccess?.pinHash);
+        const appRevoked = isAppPinRevoked(nextHash);
+        if (!hasPersonalPin || appRevoked) {
+          const hadUnlocked = Boolean(unlockedMap[appId]);
+          if (hadUnlocked || appRevoked) {
+            removeUnlockedPaidApp(currentUser.uid, appId);
+            if (!isOwner && (hadUnlocked || appRevoked)) {
+              revokedForUser = true;
+            }
           }
         }
       }
@@ -241,7 +276,7 @@ export default function App() {
       setSessionNotice('Passcode deleted or updated by admin. Returned to Apps Hub.');
       setActiveTab('app_hub');
     }
-  }, [appPinHashes, currentUser, hasCloudSnapshot, isOwner]);
+  }, [appPinHashes, currentUser, currentUserAccess, hasCloudSnapshot, hubVisibility, isOwner]);
 
   useEffect(() => {
     if (!hasCloudSnapshot || !isOwner) return;

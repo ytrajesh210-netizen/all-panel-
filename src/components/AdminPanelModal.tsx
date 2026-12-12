@@ -28,6 +28,7 @@ import {
   deleteHubAppFromCloud,
   grantUserAccessInCloud,
   revokeUserAccessFromCloud,
+  updateUserAccessPinInCloud,
 } from '../services/hubAppsFirestore';
 import {
   DEFAULT_PAID_PASSCODE,
@@ -38,8 +39,10 @@ import {
   isAppPinRevoked,
   isLifetimeGrant,
   loadOwnerAppPins,
+  loadOwnerUserPins,
   normalizeAccessUsername,
   saveOwnerAppPinHint,
+  saveOwnerUserPinHint,
 } from '../utils/storage';
 
 const OWNER_FIRESTORE_RULES = `rules_version = '2';
@@ -99,11 +102,16 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [ownerAppPins, setOwnerAppPins] = useState<Record<string, string>>(() =>
     loadOwnerAppPins()
   );
+  const [ownerUserPins, setOwnerUserPins] = useState<Record<string, string>>(() =>
+    loadOwnerUserPins()
+  );
   const [copiedPinAppId, setCopiedPinAppId] = useState<string | null>(null);
+  const [copiedUserPin, setCopiedUserPin] = useState<string | null>(null);
   const [userSearchQuery, setUserSearchQuery] = useState('');
   const [grantUsernameInput, setGrantUsernameInput] = useState('');
   const [grantDurationUnit, setGrantDurationUnit] = useState<AccessDurationUnit>('days');
   const [grantDurationValue, setGrantDurationValue] = useState('7');
+  const [grantPinInput, setGrantPinInput] = useState(() => generateRandomSixDigitPin());
   const [grantAllPaid, setGrantAllPaid] = useState(true);
   const [grantAppIds, setGrantAppIds] = useState<string[]>([]);
   const [savingAccessUser, setSavingAccessUser] = useState<string | null>(null);
@@ -114,7 +122,8 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
   useEffect(() => {
     setOwnerAppPins(loadOwnerAppPins());
-  }, [appPinHashes]);
+    setOwnerUserPins(loadOwnerUserPins());
+  }, [appPinHashes, userAccessGrants]);
 
   useEffect(() => {
     const hasShortActiveGrant = Object.values(userAccessGrants).some(
@@ -282,6 +291,10 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     setGrantUsernameInput(`@${grant.username}`);
     setGrantDurationUnit(grant.durationUnit);
     setGrantDurationValue(String(grant.durationValue || 1));
+    const existingPin = isAppPinRevoked(grant.pinHash) ? '' : ownerUserPins[grant.username] || '';
+    setGrantPinInput(
+      existingPin || (!grant.pinHash || isAppPinRevoked(grant.pinHash) ? generateRandomSixDigitPin() : '')
+    );
     const isAll = grant.appIds.includes('all');
     setGrantAllPaid(isAll);
     setGrantAppIds(isAll ? [] : grant.appIds);
@@ -307,6 +320,25 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       return;
     }
 
+    const existingGrant = userAccessGrants[cleanUser];
+    const cleanPin = grantPinInput.trim();
+    if (cleanPin.length > 0 && !/^\d{6}$/.test(cleanPin)) {
+      setErrorMessage('Enter a 6-digit user passcode (0-9) or tap New to generate one.');
+      return;
+    }
+
+    let nextPinHash = '';
+    let effectivePlainPin = cleanPin;
+    if (/^\d{6}$/.test(cleanPin)) {
+      nextPinHash = hashPaidPasscode(cleanPin);
+    } else if (existingGrant?.pinHash && !isAppPinRevoked(existingGrant.pinHash)) {
+      nextPinHash = existingGrant.pinHash;
+      effectivePlainPin = ownerUserPins[cleanUser] || '';
+    } else {
+      effectivePlainPin = generateRandomSixDigitPin();
+      nextPinHash = hashPaidPasscode(effectivePlainPin);
+    }
+
     setSavingAccessUser(cleanUser);
     setErrorMessage(null);
     setStatusMessage(null);
@@ -317,12 +349,18 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
         unit: grantDurationUnit,
         value: parsedValue,
         appIds: grantAllPaid ? ['all'] : grantAppIds,
+        pinHash: nextPinHash,
       });
+      if (effectivePlainPin) {
+        setOwnerUserPins(saveOwnerUserPinHint(cleanUser, effectivePlainPin));
+      }
       setGrantUsernameInput('');
+      setGrantPinInput(generateRandomSixDigitPin());
+      const pinNote = effectivePlainPin ? ` • PIN: ${effectivePlainPin}` : '';
       setStatusMessage(
         grantDurationUnit === 'lifetime'
-          ? `@${cleanUser} granted Lifetime access`
-          : `@${cleanUser} granted ${parsedValue} ${grantDurationUnit} access`
+          ? `@${cleanUser} granted Lifetime access${pinNote}`
+          : `@${cleanUser} granted ${parsedValue} ${grantDurationUnit} access${pinNote}`
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -359,11 +397,27 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
         unit: addUnit,
         value: addVal,
         appIds: grant.appIds,
+        pinHash: grant.pinHash,
         baseTime,
       });
       setStatusMessage(`Extended @${grant.username} by +${addVal} ${addUnit}`);
     } catch {
       setErrorMessage(`Unable to extend access for @${grant.username}.`);
+    } finally {
+      setSavingAccessUser(null);
+    }
+  };
+
+  const handleDeleteUserPasscode = async (grant: UserAccessGrant) => {
+    setSavingAccessUser(grant.username);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      await updateUserAccessPinInCloud(grant, `revoked_${Date.now()}`);
+      setOwnerUserPins(saveOwnerUserPinHint(grant.username, ''));
+      setStatusMessage(`Deleted passcode for @${grant.username}. User logged out to Apps Hub.`);
+    } catch {
+      setErrorMessage(`Unable to delete passcode for @${grant.username}.`);
     } finally {
       setSavingAccessUser(null);
     }
@@ -375,6 +429,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     setStatusMessage(null);
     try {
       await revokeUserAccessFromCloud(username);
+      setOwnerUserPins(saveOwnerUserPinHint(username, ''));
       setStatusMessage(`Removed login access for @${username}`);
     } catch {
       setErrorMessage(`Unable to remove access for @${username}.`);
@@ -504,7 +559,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                     User Access by @username
                   </span>
                   <span className="text-[11px] font-medium text-emerald-400">
-                    Separate per user
+                    1 User = 1 Passcode
                   </span>
                 </div>
 
@@ -654,6 +709,41 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                     </div>
                   )}
 
+                  <div className="rounded-xl bg-violet-500/10 border border-violet-500/30 p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-violet-300 inline-flex items-center gap-1.5">
+                        <Lock className="w-3 h-3" />
+                        User 6-Digit Passcode
+                      </span>
+                      <span className="text-[10px] text-violet-300/80">Unique to this user</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <div className="relative flex-1">
+                        <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={grantPinInput}
+                          onChange={(e) =>
+                            setGrantPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))
+                          }
+                          placeholder="6-digit PIN"
+                          maxLength={6}
+                          className="w-full min-h-[36px] pl-8 pr-2 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs font-semibold tracking-widest text-slate-900 dark:text-slate-100 placeholder:tracking-normal placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-600"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setGrantPinInput(generateRandomSixDigitPin())}
+                        title="Generate unique 6-digit PIN for this user"
+                        className="min-h-[36px] px-2.5 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-violet-400 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        New
+                      </button>
+                    </div>
+                  </div>
+
                   <button
                     type="submit"
                     disabled={Boolean(savingAccessUser)}
@@ -709,6 +799,9 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                             .map((id) => cloudApps.find((a) => a.id === id)?.name || id)
                             .join(', ');
 
+                      const userPinRevoked = isAppPinRevoked(grant.pinHash);
+                      const userPinHint = userPinRevoked ? '' : ownerUserPins[grant.username];
+
                       return (
                         <div
                           key={grant.username}
@@ -738,6 +831,75 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                             >
                               {status.shortText}
                             </span>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] px-2.5 py-1.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <KeyRound
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  userPinRevoked
+                                    ? 'text-red-400'
+                                    : grant.pinHash
+                                      ? 'text-violet-400'
+                                      : 'text-amber-400'
+                                }`}
+                              />
+                              <span
+                                className={`text-[11px] font-medium truncate ${
+                                  userPinRevoked
+                                    ? 'text-red-400'
+                                    : grant.pinHash
+                                      ? 'text-slate-700 dark:text-slate-200'
+                                      : 'text-amber-400'
+                                }`}
+                              >
+                                {userPinRevoked
+                                  ? 'Passcode deleted • Locked'
+                                  : userPinHint
+                                    ? `PIN: ${userPinHint}`
+                                    : grant.pinHash
+                                      ? 'Unique PIN active'
+                                      : 'Tap Edit to assign unique PIN'}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {userPinHint && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    navigator.clipboard?.writeText(userPinHint);
+                                    setCopiedUserPin(grant.username);
+                                    window.setTimeout(() => setCopiedUserPin(null), 1500);
+                                  }}
+                                  className="px-2 py-1 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 text-[10px] font-semibold text-violet-300 inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  {copiedUserPin === grant.username ? (
+                                    <>
+                                      <Check className="w-3 h-3 text-emerald-400" />
+                                      Copied
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="w-3 h-3" />
+                                      Copy
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                              {!userPinRevoked && grant.pinHash && (
+                                <button
+                                  type="button"
+                                  disabled={savingAccessUser === grant.username}
+                                  onClick={() => handleDeleteUserPasscode(grant)}
+                                  title={`Delete passcode for @${grant.username}`}
+                                  className="px-2 py-1 rounded-lg bg-red-500/15 hover:bg-red-500/25 disabled:opacity-50 text-[10px] font-semibold text-red-400 inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  Del PIN
+                                </button>
+                              )}
+                            </div>
                           </div>
 
                           <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-[#1E2433]">

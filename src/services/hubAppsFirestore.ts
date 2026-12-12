@@ -99,7 +99,8 @@ export function getUserAccessDocId(username: string): string {
 
 function encodeUserAccessUrl(grant: UserAccessGrant): string {
   const appsParam = grant.appIds.length > 0 ? grant.appIds.join(',') : 'all';
-  return `https://access.mexi.local/?username=${encodeURIComponent(grant.username)}&expiresAt=${grant.expiresAt}&unit=${encodeURIComponent(grant.durationUnit)}&val=${grant.durationValue}&apps=${encodeURIComponent(appsParam)}`;
+  const pinParam = grant.pinHash ? `&pinHash=${encodeURIComponent(grant.pinHash)}` : '';
+  return `https://access.mexi.local/?username=${encodeURIComponent(grant.username)}&expiresAt=${grant.expiresAt}&unit=${encodeURIComponent(grant.durationUnit)}&val=${grant.durationValue}&apps=${encodeURIComponent(appsParam)}${pinParam}`;
 }
 
 function decodeUserAccessUrl(rawUrl: string, fallbackDocId: string): UserAccessGrant | null {
@@ -127,6 +128,7 @@ function decodeUserAccessUrl(rawUrl: string, fallbackDocId: string): UserAccessG
           .map((s) => s.trim())
           .filter(Boolean)
       : ['all'];
+    const pinHash = (parsed.searchParams.get('pinHash') || '').trim();
     if (!username || !Number.isFinite(expiresAt) || expiresAt <= 0) return null;
     return {
       username,
@@ -134,6 +136,7 @@ function decodeUserAccessUrl(rawUrl: string, fallbackDocId: string): UserAccessG
       durationUnit,
       durationValue: Number.isFinite(rawVal) && rawVal > 0 ? rawVal : 1,
       appIds: appIds.length > 0 ? appIds : ['all'],
+      pinHash: pinHash || undefined,
     };
   } catch {
     return null;
@@ -271,6 +274,7 @@ export async function grantUserAccessInCloud(input: {
   unit: AccessDurationUnit;
   value: number;
   appIds: string[];
+  pinHash?: string;
   baseTime?: number;
 }): Promise<UserAccessGrant> {
   const cleanUsername = normalizeAccessUsername(input.username);
@@ -280,12 +284,14 @@ export async function grantUserAccessInCloud(input: {
   const safeValue = input.unit === 'lifetime' ? 1 : Math.max(1, Math.round(input.value || 1));
   const expiresAt = calculateExpiresAt(input.unit, safeValue, input.baseTime ?? Date.now());
   const normalizedAppIds = input.appIds.length > 0 ? input.appIds : ['all'];
+  const cleanPinHash = input.pinHash?.trim() || undefined;
   const grant: UserAccessGrant = {
     username: cleanUsername,
     expiresAt,
     durationUnit: input.unit,
     durationValue: safeValue,
     appIds: normalizedAppIds,
+    pinHash: cleanPinHash,
   };
 
   const docId = getUserAccessDocId(cleanUsername);
@@ -312,6 +318,30 @@ export async function grantUserAccessInCloud(input: {
       });
     }
     return grant;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${COLLECTION_PATH}/${docId}`);
+  }
+}
+
+export async function updateUserAccessPinInCloud(
+  grant: UserAccessGrant,
+  nextPinHash: string
+): Promise<UserAccessGrant> {
+  const cleanUsername = normalizeAccessUsername(grant.username);
+  const updated: UserAccessGrant = {
+    ...grant,
+    username: cleanUsername,
+    pinHash: nextPinHash.trim() || undefined,
+  };
+  const docId = getUserAccessDocId(cleanUsername);
+  const ref = doc(db, COLLECTION_PATH, docId);
+  const url = encodeUserAccessUrl(updated);
+  try {
+    await updateDoc(ref, {
+      url,
+      updatedAt: serverTimestamp(),
+    });
+    return updated;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `${COLLECTION_PATH}/${docId}`);
   }

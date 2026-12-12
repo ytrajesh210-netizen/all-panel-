@@ -40,7 +40,7 @@ import {
   loadUnlockedPaidApps,
   loadUserPinnedApps,
   removeUnlockedPaidApp,
-  resolvePaidPasscodeHash,
+  resolveUserPasscodeHash,
   saveOwnerAppPinHint,
   saveUnlockedPaidApp,
   saveUserPinnedApps,
@@ -162,14 +162,20 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
         (isLifetimeGrant(currentUserAccess) || currentUserAccess.expiresAt > nowMs)
     );
     for (const [appId, savedHash] of Object.entries(nextUnlocked)) {
-      const currentHash = appPinHashes[appId];
+      const expectedHash = resolveUserPasscodeHash(
+        appId,
+        isOwner,
+        currentUserAccess,
+        appPinHashes,
+        visibility
+      );
       const lostAccess =
         hasCloudSnapshot &&
         !isOwner &&
         (!grantActive ||
           !currentUserAccess ||
           (!currentUserAccess.appIds.includes('all') && !currentUserAccess.appIds.includes(appId)));
-      if (isAppPinRevoked(currentHash) || (currentHash && currentHash !== savedHash) || lostAccess) {
+      if (isAppPinRevoked(expectedHash) || expectedHash !== savedHash || lostAccess) {
         delete nextUnlocked[appId];
         removeUnlockedPaidApp(userId, appId);
         changed = true;
@@ -178,7 +184,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     if (changed) {
       setUnlockedApps({ ...nextUnlocked });
     }
-  }, [appPinHashes, currentUserAccess, hasCloudSnapshot, isOwner, nowMs, userId]);
+  }, [appPinHashes, currentUserAccess, hasCloudSnapshot, isOwner, nowMs, userId, visibility]);
 
   useEffect(() => {
     if (!currentUserAccess || isLifetimeGrant(currentUserAccess)) return;
@@ -242,11 +248,26 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     (site: SavedWebsite, timestamp: number = nowMs) => {
       if (!isAppProtected(site)) return true;
       if (!isOwner && !hasTimedAccessForApp(site, timestamp)) return false;
-      const expectedHash = resolvePaidPasscodeHash(site.id, appPinHashes, visibility);
+      const expectedHash = resolveUserPasscodeHash(
+        site.id,
+        isOwner,
+        currentUserAccess,
+        appPinHashes,
+        visibility
+      );
       if (isAppPinRevoked(expectedHash)) return false;
       return unlockedApps[site.id] === expectedHash;
     },
-    [appPinHashes, hasTimedAccessForApp, isAppProtected, isOwner, nowMs, unlockedApps, visibility]
+    [
+      appPinHashes,
+      currentUserAccess,
+      hasTimedAccessForApp,
+      isAppProtected,
+      isOwner,
+      nowMs,
+      unlockedApps,
+      visibility,
+    ]
   );
 
   const closeWebView = useCallback(() => {
@@ -262,7 +283,14 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     if (!isAppProtected(activeWebSite)) return;
 
     const latestSite = websites.find((w) => w.id === activeWebSite.id) || activeWebSite;
-    const pinRevoked = isAppPinRevoked(appPinHashes[latestSite.id]);
+    const expectedHash = resolveUserPasscodeHash(
+      latestSite.id,
+      isOwner,
+      currentUserAccess,
+      appPinHashes,
+      visibility
+    );
+    const pinRevoked = isAppPinRevoked(expectedHash);
     const stillAuthorized = !pinRevoked && isAppUnlockedForUser(latestSite, nowMs);
 
     if (!stillAuthorized) {
@@ -287,12 +315,15 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     activeWebSite,
     appPinHashes,
     closeWebView,
+    currentUserAccess,
     isAppProtected,
     isAppUnlockedForUser,
+    isOwner,
     nowMs,
     onForceReturnToAppHub,
     unlockedApps,
     userId,
+    visibility,
     websites,
   ]);
 
@@ -439,7 +470,13 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
         setAccessRequiredSite(site);
         return;
       }
-      const expectedHash = resolvePaidPasscodeHash(site.id, appPinHashes, visibility);
+      const expectedHash = resolveUserPasscodeHash(
+        site.id,
+        isOwner,
+        currentUserAccess,
+        appPinHashes,
+        visibility
+      );
       if (!isAppPinRevoked(expectedHash) && unlockedApps[site.id] === expectedHash) {
         launchSiteDirect(site);
         return;
@@ -463,8 +500,10 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
       setPinShakeAnim(false);
 
       if (nextPin.length === 6) {
-        const expectedHash = resolvePaidPasscodeHash(
+        const expectedHash = resolveUserPasscodeHash(
           unlockTargetSite.id,
+          isOwner,
+          currentUserAccess,
           appPinHashes,
           visibility
         );
@@ -490,6 +529,8 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     [
       appPinHashes,
       closeUnlockScreen,
+      currentUserAccess,
+      isOwner,
       launchSiteDirect,
       unlockPin,
       unlockSuccessAnim,
