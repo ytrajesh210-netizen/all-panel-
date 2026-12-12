@@ -28,7 +28,10 @@ import {
   generateRandomSixDigitPin,
   hashPaidPasscode,
   loadOwnerAppPins,
+  loadUnlockedPaidApps,
+  resolvePaidPasscodeHash,
   saveOwnerAppPinHint,
+  saveUnlockedPaidApp,
   verifyPaidPasscode,
   WEBSITE_ACCENT_PALETTE,
 } from '../utils/storage';
@@ -62,6 +65,7 @@ interface AppHubViewProps {
   onChangeVisibility: (next: HubVisibilitySettings) => Promise<void>;
   onSaveAppPasscode: (appId: string, pinHash: string) => Promise<void>;
   isOwner: boolean;
+  userId: string;
   ownerEmail: string;
   onAddWebsite: (name: string, url: string, tier: AppTier) => void;
   onRemoveWebsite: (id: string) => void;
@@ -76,6 +80,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   onChangeVisibility,
   onSaveAppPasscode,
   isOwner,
+  userId,
   ownerEmail,
   onRemoveWebsite,
 }) => {
@@ -96,11 +101,18 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   const [unlockTargetSite, setUnlockTargetSite] = useState<SavedWebsite | null>(null);
   const [unlockPin, setUnlockPin] = useState('');
   const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [unlockedApps, setUnlockedApps] = useState<Record<string, string>>(() =>
+    loadUnlockedPaidApps(userId)
+  );
   const [webLoading, setWebLoading] = useState(false);
   const [edgeSwipePull, setEdgeSwipePull] = useState(0);
   const pushedHistoryRef = useRef(false);
   const edgeSwipeStart = useRef<{ x: number; side: 'left' | 'right' } | null>(null);
   const longPressTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    setUnlockedApps(loadUnlockedPaidApps(userId));
+  }, [userId]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const filteredWebsites = normalizedQuery
@@ -210,6 +222,11 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   const handleOpenSite = (site: SavedWebsite) => {
     setMenuOpenId(null);
     if (site.tier === 'paid' || Boolean(appPinHashes[site.id])) {
+      const expectedHash = resolvePaidPasscodeHash(site.id, appPinHashes, visibility);
+      if (unlockedApps[site.id] === expectedHash) {
+        launchSiteDirect(site);
+        return;
+      }
       setUnlockTargetSite(site);
       setUnlockPin('');
       setUnlockError(null);
@@ -226,9 +243,15 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
       setUnlockError(null);
 
       if (nextPin.length === 6) {
-        const expectedHash = appPinHashes[unlockTargetSite.id] || visibility.paidPasscodeHash;
+        const expectedHash = resolvePaidPasscodeHash(
+          unlockTargetSite.id,
+          appPinHashes,
+          visibility
+        );
         if (verifyPaidPasscode(nextPin, expectedHash)) {
           const siteToOpen = unlockTargetSite;
+          const nextUnlocked = saveUnlockedPaidApp(userId, siteToOpen.id, expectedHash);
+          setUnlockedApps(nextUnlocked);
           closeUnlockScreen();
           launchSiteDirect(siteToOpen);
         } else {
@@ -245,7 +268,8 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
       launchSiteDirect,
       unlockPin,
       unlockTargetSite,
-      visibility.paidPasscodeHash,
+      userId,
+      visibility,
     ]
   );
 

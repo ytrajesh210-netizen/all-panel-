@@ -375,6 +375,7 @@ export default function App() {
                   onChangeVisibility={handleChangeVisibility}
                   onSaveAppPasscode={handleSaveAppPasscode}
                   isOwner={isOwner}
+                  userId={currentUser.uid}
                   ownerEmail={currentUser.email || ''}
                   onAddWebsite={handleAddWebsite}
                   onRemoveWebsite={handleRemoveWebsite}

@@ -7,6 +7,7 @@ const KEYS = {
   VISIBILITY: 'mexi_hub_visibility_v1',
   OWNER_PIN_HINT: 'mexi_owner_pin_hint_v1',
   OWNER_APP_PINS: 'mexi_owner_app_pins_v1',
+  UNLOCKED_PAID_APPS: 'mexi_unlocked_paid_apps_v1',
 };
 
 export const WEBSITE_ACCENT_PALETTE = [
@@ -150,6 +151,18 @@ export function generateRandomSixDigitPin(): string {
   return String(Math.floor(100000 + Math.random() * 900000));
 }
 
+export function resolvePaidPasscodeHash(
+  appId: string,
+  appPinHashes: Record<string, string>,
+  visibility: HubVisibilitySettings
+): string {
+  const candidate = appPinHashes[appId] || visibility.paidPasscodeHash;
+  if (candidate && /^[0-9a-f]{64}$/i.test(candidate)) {
+    return candidate.toLowerCase();
+  }
+  return hashPaidPasscode(DEFAULT_PAID_PASSCODE);
+}
+
 export function verifyPaidPasscode(entered: string, storedHash?: string): boolean {
   const clean = entered.trim();
   if (!clean) return false;
@@ -158,6 +171,74 @@ export function verifyPaidPasscode(entered: string, storedHash?: string): boolea
       ? storedHash.toLowerCase()
       : hashPaidPasscode(DEFAULT_PAID_PASSCODE);
   return hashPaidPasscode(clean) === targetHash;
+}
+
+export function loadUnlockedPaidApps(userId: string): Record<string, string> {
+  const cleanUid = userId.trim() || 'guest';
+  try {
+    const raw = localStorage.getItem(KEYS.UNLOCKED_PAID_APPS);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const clean: Record<string, string> = {};
+
+    const sharedMap = parsed.__device__;
+    if (sharedMap && typeof sharedMap === 'object') {
+      for (const [appId, pinHash] of Object.entries(sharedMap as Record<string, unknown>)) {
+        if (typeof pinHash === 'string' && pinHash.trim()) {
+          clean[appId] = pinHash.trim().toLowerCase();
+        }
+      }
+    }
+
+    const userMap = parsed[cleanUid];
+    if (userMap && typeof userMap === 'object') {
+      for (const [appId, pinHash] of Object.entries(userMap as Record<string, unknown>)) {
+        if (typeof pinHash === 'string' && pinHash.trim()) {
+          clean[appId] = pinHash.trim().toLowerCase();
+        }
+      }
+    }
+
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export function saveUnlockedPaidApp(
+  userId: string,
+  appId: string,
+  pinHash: string
+): Record<string, string> {
+  const cleanUid = userId.trim() || 'guest';
+  const normalizedHash = pinHash.trim().toLowerCase();
+  let allMaps: Record<string, Record<string, string>> = {};
+  try {
+    const raw = localStorage.getItem(KEYS.UNLOCKED_PAID_APPS);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object') {
+        allMaps = parsed as Record<string, Record<string, string>>;
+      }
+    }
+  } catch {
+    allMaps = {};
+  }
+
+  const nextDeviceMap: Record<string, string> = {
+    ...(allMaps.__device__ && typeof allMaps.__device__ === 'object' ? allMaps.__device__ : {}),
+    ...(allMaps[cleanUid] && typeof allMaps[cleanUid] === 'object' ? allMaps[cleanUid] : {}),
+    [appId]: normalizedHash,
+  };
+  allMaps.__device__ = nextDeviceMap;
+  allMaps[cleanUid] = nextDeviceMap;
+
+  try {
+    localStorage.setItem(KEYS.UNLOCKED_PAID_APPS, JSON.stringify(allMaps));
+  } catch {
+    // Ignore storage errors
+  }
+  return nextDeviceMap;
 }
 
 export function loadOwnerAppPins(): Record<string, string> {
