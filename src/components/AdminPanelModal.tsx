@@ -9,9 +9,11 @@ import {
   Lock,
   Pencil,
   RefreshCw,
+  Search,
   ShieldCheck,
   Trash2,
   UserCheck,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -57,6 +59,8 @@ service cloud.firestore {
   }
 }`;
 
+type AdminTab = 'users' | 'apps' | 'visibility';
+
 interface AdminPanelModalProps {
   ownerEmail: string;
   cloudApps: SavedWebsite[];
@@ -80,6 +84,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   onEditApp,
   onClose,
 }) => {
+  const [adminTab, setAdminTab] = useState<AdminTab>('users');
   const [submitting, setSubmitting] = useState(false);
   const [savingVisibilityKey, setSavingVisibilityKey] = useState<keyof HubVisibilitySettings | null>(
     null
@@ -90,6 +95,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     loadOwnerAppPins()
   );
   const [copiedPinAppId, setCopiedPinAppId] = useState<string | null>(null);
+  const [userSearchQuery, setUserSearchQuery] = useState('');
   const [grantUsernameInput, setGrantUsernameInput] = useState('');
   const [grantDurationUnit, setGrantDurationUnit] = useState<AccessDurationUnit>('days');
   const [grantDurationValue, setGrantDurationValue] = useState('7');
@@ -190,12 +196,27 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
   const paidAppsList = cloudApps.filter((a) => a.tier === 'paid');
   const accessGrantsList = Object.values(userAccessGrants).sort((a, b) => b.expiresAt - a.expiresAt);
+  const normalizedUserSearch = userSearchQuery.trim().toLowerCase().replace(/^@+/, '');
+  const filteredGrants = normalizedUserSearch
+    ? accessGrantsList.filter((g) => g.username.includes(normalizedUserSearch))
+    : accessGrantsList;
 
   const handleSelectGrantUnit = (unit: AccessDurationUnit) => {
     setGrantDurationUnit(unit);
     if (unit === 'minutes') setGrantDurationValue('30');
     else if (unit === 'days') setGrantDurationValue('7');
     else if (unit === 'months') setGrantDurationValue('1');
+  };
+
+  const handleLoadUserIntoForm = (grant: UserAccessGrant) => {
+    setGrantUsernameInput(`@${grant.username}`);
+    setGrantDurationUnit(grant.durationUnit);
+    setGrantDurationValue(String(grant.durationValue || 1));
+    const isAll = grant.appIds.includes('all');
+    setGrantAllPaid(isAll);
+    setGrantAppIds(isAll ? [] : grant.appIds);
+    setStatusMessage(`Loaded @${grant.username} to edit`);
+    setErrorMessage(null);
   };
 
   const handleGrantUsernameAccess = async (e: React.FormEvent) => {
@@ -284,7 +305,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     setStatusMessage(null);
     try {
       await revokeUserAccessFromCloud(username);
-      setStatusMessage(`Removed access for @${username}`);
+      setStatusMessage(`Removed login access for @${username}`);
     } catch {
       setErrorMessage(`Unable to remove access for @${username}.`);
     } finally {
@@ -326,7 +347,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
       style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}
     >
-      <div className="w-full max-w-md max-h-[90%] rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] flex flex-col overflow-hidden shadow-2xl">
+      <div className="w-full max-w-md max-h-[92%] rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] flex flex-col overflow-hidden shadow-2xl">
         <div className="px-5 py-4 border-b border-slate-200 dark:border-[#282E3D] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center shrink-0">
@@ -349,6 +370,32 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
           >
             <X className="w-5 h-5" />
           </button>
+        </div>
+
+        {/* Dedicated Admin Sections Switcher */}
+        <div className="px-5 pt-3 pb-2 border-b border-slate-200 dark:border-[#282E3D] shrink-0">
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0A0C10]">
+            {(
+              [
+                { id: 'users', label: `Users (${accessGrantsList.length})` },
+                { id: 'apps', label: `Apps (${cloudApps.length})` },
+                { id: 'visibility', label: 'Visibility' },
+              ] as Array<{ id: AdminTab; label: string }>
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setAdminTab(tab.id)}
+                className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  adminTab === tab.id
+                    ? 'bg-white dark:bg-[#1B202B] text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
@@ -377,343 +424,449 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
             </div>
           )}
 
-          {/* Hide Apps Section (All / Free / Paid) */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                App Visibility Control
-              </span>
-              <span className="text-[11px] font-medium text-slate-400">
-                Live for all users
-              </span>
-            </div>
-
-            <div className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] divide-y divide-slate-200 dark:divide-[#282E3D] overflow-hidden">
-              {visibilityControls.map((item) => {
-                const isSaving = savingVisibilityKey === item.key;
-                const effectivelyHidden = item.active;
-                return (
-                  <div
-                    key={item.key}
-                    className="px-3.5 py-3 flex items-center justify-between gap-3"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div
-                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                          effectivelyHidden
-                            ? 'bg-amber-500/15 text-amber-400'
-                            : 'bg-emerald-500/15 text-emerald-400'
-                        }`}
-                      >
-                        {effectivelyHidden ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                            {item.title}
-                          </span>
-                          <span
-                            className={`px-1.5 py-[1px] rounded text-[9px] font-bold ${item.badgeClass}`}
-                          >
-                            {item.badge}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {item.subtitle}
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={item.active}
-                      aria-label={item.title}
-                      disabled={isSaving}
-                      onClick={() => handleToggleVisibility(item.key, item.title)}
-                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
-                        item.active
-                          ? 'bg-amber-500'
-                          : 'bg-slate-300 dark:bg-slate-700'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
-                          item.active ? 'translate-x-6' : 'translate-x-1'
-                        }`}
-                      />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Per-Username Timed Access Grants */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                User Access by @username ({accessGrantsList.length})
-              </span>
-              <span className="text-[11px] font-medium text-emerald-400">
-                Separate per user
-              </span>
-            </div>
-
-            <form
-              onSubmit={handleGrantUsernameAccess}
-              className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-3.5 space-y-3"
-            >
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1">
-                  <UserCheck className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={grantUsernameInput}
-                    onChange={(e) => setGrantUsernameInput(e.target.value)}
-                    placeholder="Paste @username (e.g. @rahul123)"
-                    className="w-full min-h-[38px] pl-8 pr-2.5 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  />
-                </div>
-                {grantDurationUnit !== 'lifetime' && (
-                  <div className="relative w-20">
-                    <Clock className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="number"
-                      min={1}
-                      max={grantDurationUnit === 'minutes' ? 525600 : grantDurationUnit === 'months' ? 120 : 3650}
-                      value={grantDurationValue}
-                      onChange={(e) => setGrantDurationValue(e.target.value)}
-                      aria-label="Duration value"
-                      className="w-full min-h-[38px] pl-6 pr-2 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500 tabular-nums"
-                    />
-                  </div>
-                )}
-              </div>
-
-              <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D]">
-                {(
-                  [
-                    { id: 'minutes', label: 'Minutes' },
-                    { id: 'days', label: 'Days' },
-                    { id: 'months', label: 'Months' },
-                    { id: 'lifetime', label: 'Lifetime' },
-                  ] as Array<{ id: AccessDurationUnit; label: string }>
-                ).map((u) => (
-                  <button
-                    key={u.id}
-                    type="button"
-                    onClick={() => handleSelectGrantUnit(u.id)}
-                    className={`min-h-[32px] rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
-                      grantDurationUnit === u.id
-                        ? 'bg-emerald-500 text-black'
-                        : 'text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    {u.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex items-center justify-between gap-2">
-                {grantDurationUnit === 'lifetime' ? (
-                  <span className="text-[11px] font-medium text-emerald-400">
-                    Never expires · Unlimited access
+          {/* Dedicated Per-User Access Section */}
+          {adminTab === 'users' && (
+            <div className="space-y-4">
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
+                    <Users className="w-3.5 h-3.5 text-emerald-400" />
+                    Approve User Login (@username)
                   </span>
-                ) : (
-                  <div className="flex items-center gap-1.5">
-                    {(grantDurationUnit === 'minutes'
-                      ? [
-                          { v: '10', l: '10m' },
-                          { v: '30', l: '30m' },
-                          { v: '60', l: '60m' },
-                          { v: '120', l: '120m' },
-                        ]
-                      : grantDurationUnit === 'months'
-                        ? [
-                            { v: '1', l: '1mo' },
-                            { v: '3', l: '3mo' },
-                            { v: '6', l: '6mo' },
-                            { v: '12', l: '12mo' },
-                          ]
-                        : [
-                            { v: '1', l: '1d' },
-                            { v: '7', l: '7d' },
-                            { v: '15', l: '15d' },
-                            { v: '30', l: '30d' },
-                          ]
-                    ).map((preset) => (
+                  <span className="text-[11px] font-medium text-emerald-400">
+                    Separate per user
+                  </span>
+                </div>
+
+                <form
+                  onSubmit={handleGrantUsernameAccess}
+                  className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-3.5 space-y-3"
+                >
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1">
+                      <UserCheck className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={grantUsernameInput}
+                        onChange={(e) => setGrantUsernameInput(e.target.value)}
+                        placeholder="Paste @username (e.g. @rahul123)"
+                        className="w-full min-h-[38px] pl-8 pr-2.5 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
+                    {grantDurationUnit !== 'lifetime' && (
+                      <div className="relative w-20">
+                        <Clock className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="number"
+                          min={1}
+                          max={
+                            grantDurationUnit === 'minutes'
+                              ? 525600
+                              : grantDurationUnit === 'months'
+                                ? 120
+                                : 3650
+                          }
+                          value={grantDurationValue}
+                          onChange={(e) => setGrantDurationValue(e.target.value)}
+                          aria-label="Duration value"
+                          className="w-full min-h-[38px] pl-6 pr-2 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500 tabular-nums"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D]">
+                    {(
+                      [
+                        { id: 'minutes', label: 'Minutes' },
+                        { id: 'days', label: 'Days' },
+                        { id: 'months', label: 'Months' },
+                        { id: 'lifetime', label: 'Lifetime' },
+                      ] as Array<{ id: AccessDurationUnit; label: string }>
+                    ).map((u) => (
                       <button
-                        key={preset.v}
+                        key={u.id}
                         type="button"
-                        onClick={() => setGrantDurationValue(preset.v)}
-                        className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold transition-colors cursor-pointer tabular-nums ${
-                          grantDurationValue === preset.v
+                        onClick={() => handleSelectGrantUnit(u.id)}
+                        className={`min-h-[32px] rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                          grantDurationUnit === u.id
                             ? 'bg-emerald-500 text-black'
-                            : 'bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-slate-500 dark:text-slate-300'
+                            : 'text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
-                        {preset.l}
+                        {u.label}
                       </button>
                     ))}
                   </div>
-                )}
 
-                <button
-                  type="button"
-                  onClick={() => setGrantAllPaid((v) => !v)}
-                  className={`px-2.5 py-1 rounded-lg text-[10.5px] font-semibold transition-colors cursor-pointer shrink-0 ${
-                    grantAllPaid
-                      ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/35'
-                      : 'bg-violet-500/15 text-violet-300 border border-violet-500/35'
-                  }`}
-                >
-                  {grantAllPaid ? 'All Paid Apps' : 'Selected Apps'}
-                </button>
-              </div>
-
-              {!grantAllPaid && paidAppsList.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-0.5">
-                  {paidAppsList.map((app) => {
-                    const selected = grantAppIds.includes(app.id);
-                    return (
-                      <button
-                        key={app.id}
-                        type="button"
-                        onClick={() =>
-                          setGrantAppIds((prev) =>
-                            prev.includes(app.id)
-                              ? prev.filter((id) => id !== app.id)
-                              : [...prev, app.id]
-                          )
-                        }
-                        className={`px-2.5 py-1 rounded-lg text-[10.5px] font-semibold transition-colors cursor-pointer ${
-                          selected
-                            ? 'bg-violet-600 text-white'
-                            : 'bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-slate-500 dark:text-slate-300'
-                        }`}
-                      >
-                        {app.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={Boolean(savingAccessUser)}
-                className="w-full min-h-[38px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer transition-colors"
-              >
-                {savingAccessUser ? 'Saving Access...' : 'Grant User Access'}
-              </button>
-            </form>
-
-            {accessGrantsList.length > 0 && (
-              <div className="space-y-2">
-                {accessGrantsList.map((grant) => {
-                  const status = formatRemainingAccessLabel(grant);
-                  const lifetime = isLifetimeGrant(grant);
-                  const extendLabel =
-                    grant.durationUnit === 'minutes'
-                      ? '+30m'
-                      : grant.durationUnit === 'months'
-                        ? '+1mo'
-                        : '+7d';
-                  const scopeLabel = grant.appIds.includes('all')
-                    ? 'All Paid Apps'
-                    : grant.appIds
-                        .map((id) => cloudApps.find((a) => a.id === id)?.name || id)
-                        .join(', ');
-                  return (
-                    <div
-                      key={grant.username}
-                      className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] px-3.5 py-2.5 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                            @{grant.username}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold tabular-nums ${
-                              status.active
-                                ? 'bg-emerald-500/15 text-emerald-400'
-                                : 'bg-red-500/15 text-red-400'
+                  <div className="flex items-center justify-between gap-2">
+                    {grantDurationUnit === 'lifetime' ? (
+                      <span className="text-[11px] font-medium text-emerald-400">
+                        Never expires · Unlimited access
+                      </span>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        {(grantDurationUnit === 'minutes'
+                          ? [
+                              { v: '10', l: '10m' },
+                              { v: '30', l: '30m' },
+                              { v: '60', l: '60m' },
+                              { v: '120', l: '120m' },
+                            ]
+                          : grantDurationUnit === 'months'
+                            ? [
+                                { v: '1', l: '1mo' },
+                                { v: '3', l: '3mo' },
+                                { v: '6', l: '6mo' },
+                                { v: '12', l: '12mo' },
+                              ]
+                            : [
+                                { v: '1', l: '1d' },
+                                { v: '7', l: '7d' },
+                                { v: '15', l: '15d' },
+                                { v: '30', l: '30d' },
+                              ]
+                        ).map((preset) => (
+                          <button
+                            key={preset.v}
+                            type="button"
+                            onClick={() => setGrantDurationValue(preset.v)}
+                            className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold transition-colors cursor-pointer tabular-nums ${
+                              grantDurationValue === preset.v
+                                ? 'bg-emerald-500 text-black'
+                                : 'bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-slate-500 dark:text-slate-300'
                             }`}
                           >
-                            {status.shortText}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                          {scopeLabel}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        {!lifetime && (
-                          <button
-                            type="button"
-                            disabled={savingAccessUser === grant.username}
-                            onClick={() => handleExtendUserAccess(grant)}
-                            className="px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-[10.5px] font-semibold text-emerald-400 cursor-pointer"
-                          >
-                            {extendLabel}
+                            {preset.l}
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          disabled={savingAccessUser === grant.username}
-                          onClick={() => handleRevokeUserAccess(grant.username)}
-                          className="p-1.5 rounded-lg text-red-400 hover:bg-red-950/40 cursor-pointer"
-                          aria-label={`Remove access for @${grant.username}`}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        ))}
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+                    )}
 
-          {/* Separate Per-App Paid Passcodes */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Paid App Passcodes ({paidAppsList.length})
-              </span>
-              <span className="text-[11px] font-medium text-violet-400">
-                1 Code = 1 App
-              </span>
-            </div>
-
-            {paidAppsList.length === 0 ? (
-              <div className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-4 text-xs text-slate-500 dark:text-slate-400 text-center">
-                No paid apps yet. Add a Paid app via + in Apps Hub to assign its own 6-digit
-                passcode.
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {paidAppsList.map((app) => {
-                  const hasPerAppHash = Boolean(appPinHashes[app.id]);
-                  const hintPin = ownerAppPins[app.id];
-                  const draft = pinDrafts[app.id] ?? '';
-                  const isSavingThis = savingPinAppId === app.id;
-                  return (
-                    <div
-                      key={app.id}
-                      className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-3.5 space-y-2.5"
+                    <button
+                      type="button"
+                      onClick={() => setGrantAllPaid((v) => !v)}
+                      className={`px-2.5 py-1 rounded-lg text-[10.5px] font-semibold transition-colors cursor-pointer shrink-0 ${
+                        grantAllPaid
+                          ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/35'
+                          : 'bg-violet-500/15 text-violet-300 border border-violet-500/35'
+                      }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2.5 min-w-0">
+                      {grantAllPaid ? 'All Paid Apps' : 'Selected Apps'}
+                    </button>
+                  </div>
+
+                  {!grantAllPaid && paidAppsList.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {paidAppsList.map((app) => {
+                        const selected = grantAppIds.includes(app.id);
+                        return (
+                          <button
+                            key={app.id}
+                            type="button"
+                            onClick={() =>
+                              setGrantAppIds((prev) =>
+                                prev.includes(app.id)
+                                  ? prev.filter((id) => id !== app.id)
+                                  : [...prev, app.id]
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                              selected
+                                ? 'bg-violet-600 text-white'
+                                : 'bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-slate-500 dark:text-slate-300'
+                            }`}
+                          >
+                            {app.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={Boolean(savingAccessUser)}
+                    className="w-full min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer transition-colors"
+                  >
+                    {savingAccessUser ? 'Saving Access...' : 'Grant User Access'}
+                  </button>
+                </form>
+              </div>
+
+              {/* Per-User Separate Directory */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Approved Users ({accessGrantsList.length})
+                  </span>
+                  <span className="text-[11px] text-slate-400">Individual cards</span>
+                </div>
+
+                {accessGrantsList.length > 2 && (
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={userSearchQuery}
+                      onChange={(e) => setUserSearchQuery(e.target.value)}
+                      placeholder="Filter by @username..."
+                      className="w-full min-h-[38px] pl-8 pr-3 rounded-xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                )}
+
+                {filteredGrants.length === 0 ? (
+                  <div className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-4 text-xs text-slate-500 dark:text-slate-400 text-center">
+                    {accessGrantsList.length === 0
+                      ? 'No users approved yet. Unapproved users stay locked at the approval screen until you add their @username above.'
+                      : 'No matching username found.'}
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {filteredGrants.map((grant) => {
+                      const status = formatRemainingAccessLabel(grant);
+                      const lifetime = isLifetimeGrant(grant);
+                      const extendLabel =
+                        grant.durationUnit === 'minutes'
+                          ? '+30m'
+                          : grant.durationUnit === 'months'
+                            ? '+1mo'
+                            : '+7d';
+                      const scopeLabel = grant.appIds.includes('all')
+                        ? 'All Paid Apps'
+                        : grant.appIds
+                            .map((id) => cloudApps.find((a) => a.id === id)?.name || id)
+                            .join(', ');
+
+                      return (
+                        <div
+                          key={grant.username}
+                          className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-3.5 space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-9 h-9 rounded-full bg-emerald-500/15 text-emerald-400 flex items-center justify-center text-xs font-bold shrink-0">
+                                {grant.username.charAt(0).toUpperCase()}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                                  @{grant.username}
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                  {scopeLabel}
+                                </div>
+                              </div>
+                            </div>
+
+                            <span
+                              className={`px-2.5 py-1 rounded-full text-[10.5px] font-semibold tabular-nums shrink-0 ${
+                                status.active
+                                  ? 'bg-emerald-500/15 text-emerald-400'
+                                  : 'bg-red-500/15 text-red-400'
+                              }`}
+                            >
+                              {status.shortText}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-[#1E2433]">
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {status.active ? status.text : 'Login blocked (Expired)'}
+                            </span>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleLoadUserIntoForm(grant)}
+                                className="px-2 py-1 rounded-lg bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 hover:text-white cursor-pointer"
+                              >
+                                Edit
+                              </button>
+                              {!lifetime && (
+                                <button
+                                  type="button"
+                                  disabled={savingAccessUser === grant.username}
+                                  onClick={() => handleExtendUserAccess(grant)}
+                                  className="px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-[10.5px] font-semibold text-emerald-400 cursor-pointer"
+                                >
+                                  {extendLabel}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={savingAccessUser === grant.username}
+                                onClick={() => handleRevokeUserAccess(grant.username)}
+                                className="p-1.5 rounded-lg text-red-400 hover:bg-red-950/40 cursor-pointer"
+                                aria-label={`Remove access for @${grant.username}`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Apps & Passcodes Section */}
+          {adminTab === 'apps' && (
+            <div className="space-y-5">
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Paid App Passcodes ({paidAppsList.length})
+                  </span>
+                  <span className="text-[11px] font-medium text-violet-400">
+                    1 Code = 1 App
+                  </span>
+                </div>
+
+                {paidAppsList.length === 0 ? (
+                  <div className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-4 text-xs text-slate-500 dark:text-slate-400 text-center">
+                    No paid apps yet. Add a Paid app via + in Apps Hub to assign its own 6-digit
+                    passcode.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {paidAppsList.map((app) => {
+                      const hasPerAppHash = Boolean(appPinHashes[app.id]);
+                      const hintPin = ownerAppPins[app.id];
+                      const draft = pinDrafts[app.id] ?? '';
+                      const isSavingThis = savingPinAppId === app.id;
+                      return (
+                        <div
+                          key={app.id}
+                          className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-3.5 space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div
+                                className="w-8 h-8 rounded-xl flex items-center justify-center text-xs font-bold shrink-0"
+                                style={{
+                                  backgroundColor: `${app.accentColor}22`,
+                                  color: app.accentColor,
+                                }}
+                              >
+                                {app.name.charAt(0).toUpperCase()}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                  {app.name}
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  {hintPin
+                                    ? `Active PIN: ${hintPin}`
+                                    : hasPerAppHash
+                                      ? 'Unique PIN active'
+                                      : `Default PIN: ${DEFAULT_PAID_PASSCODE}`}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {hintPin && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    navigator.clipboard?.writeText(hintPin);
+                                    setCopiedPinAppId(app.id);
+                                    window.setTimeout(() => setCopiedPinAppId(null), 1500);
+                                  }}
+                                  title={`Copy PIN for ${app.name}`}
+                                  aria-label={`Copy PIN for ${app.name}`}
+                                  className="px-2 py-1 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 text-[10px] font-semibold text-violet-300 inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  {copiedPinAppId === app.id ? (
+                                    <>
+                                      <Check className="w-3 h-3 text-emerald-400" />
+                                      Copied
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="w-3 h-3" />
+                                      Copy
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                              <Lock className="w-4 h-4 text-violet-400 shrink-0" />
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            <div className="relative flex-1">
+                              <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                value={draft}
+                                onChange={(e) =>
+                                  setPinDrafts((prev) => ({
+                                    ...prev,
+                                    [app.id]: e.target.value.replace(/\D/g, '').slice(0, 6),
+                                  }))
+                                }
+                                placeholder="New 6-digit PIN"
+                                maxLength={6}
+                                className="w-full min-h-[38px] pl-8 pr-2 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs font-medium tracking-widest text-slate-900 dark:text-slate-100 placeholder:tracking-normal placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-600"
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPinDrafts((prev) => ({
+                                  ...prev,
+                                  [app.id]: generateRandomSixDigitPin(),
+                                }))
+                              }
+                              title="Generate random 6-digit passcode"
+                              className="min-w-[38px] min-h-[38px] rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-slate-500 dark:text-slate-300 hover:text-violet-400 flex items-center justify-center cursor-pointer"
+                              aria-label={`Generate PIN for ${app.name}`}
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSavingThis || draft.length !== 6}
+                              onClick={() => handleSaveAppPasscode(app)}
+                              className="min-h-[38px] px-3 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                            >
+                              {isSavingThis ? 'Saving...' : 'Save'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Live Cloud Websites ({cloudApps.length})
+                  </span>
+                </div>
+
+                {cloudApps.length === 0 ? (
+                  <div className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-5 text-xs text-slate-500 dark:text-slate-400 text-center">
+                    No websites published yet. Use the + button in Apps Hub to add websites for
+                    all users.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {cloudApps.map((app) => (
+                      <div
+                        key={app.id}
+                        className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] px-3.5 py-2.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
                           <div
-                            className="w-8 h-8 rounded-xl flex items-center justify-center text-xs font-bold shrink-0"
+                            className="w-9 h-9 rounded-xl flex items-center justify-center text-sm font-bold shrink-0"
                             style={{
                               backgroundColor: `${app.accentColor}22`,
                               color: app.accentColor,
@@ -722,168 +875,127 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                             {app.name.charAt(0).toUpperCase()}
                           </div>
                           <div className="min-w-0">
-                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                              {app.name}
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                {app.name}
+                              </span>
+                              <span
+                                className={`px-1.5 py-[1px] rounded text-[9px] font-bold text-white ${
+                                  app.tier === 'free' ? 'bg-emerald-600' : 'bg-violet-600'
+                                }`}
+                              >
+                                {app.tier.toUpperCase()}
+                              </span>
                             </div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                              {hintPin
-                                ? `Active PIN: ${hintPin}`
-                                : hasPerAppHash
-                                  ? 'Unique PIN active'
-                                  : `Default PIN: ${DEFAULT_PAID_PASSCODE}`}
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {extractDomainLabel(app.url)}
                             </div>
                           </div>
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {hintPin && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                navigator.clipboard?.writeText(hintPin);
-                                setCopiedPinAppId(app.id);
-                                window.setTimeout(() => setCopiedPinAppId(null), 1500);
-                              }}
-                              title={`Copy PIN for ${app.name}`}
-                              aria-label={`Copy PIN for ${app.name}`}
-                              className="px-2 py-1 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 text-[10px] font-semibold text-violet-300 inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              {copiedPinAppId === app.id ? (
-                                <>
-                                  <Check className="w-3 h-3 text-emerald-400" />
-                                  Copied
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3 h-3" />
-                                  Copy
-                                </>
-                              )}
-                            </button>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => onEditApp(app)}
+                            className="p-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 cursor-pointer"
+                            aria-label={`Edit ${app.name}`}
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => handleDelete(app)}
+                            className="p-2 rounded-lg text-red-400 hover:text-red-300 hover:bg-red-950/40 cursor-pointer"
+                            aria-label={`Delete ${app.name}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Visibility Section */}
+          {adminTab === 'visibility' && (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  App Visibility Control
+                </span>
+                <span className="text-[11px] font-medium text-slate-400">
+                  Live for all users
+                </span>
+              </div>
+
+              <div className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] divide-y divide-slate-200 dark:divide-[#282E3D] overflow-hidden">
+                {visibilityControls.map((item) => {
+                  const isSaving = savingVisibilityKey === item.key;
+                  const effectivelyHidden = item.active;
+                  return (
+                    <div
+                      key={item.key}
+                      className="px-3.5 py-3 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                            effectivelyHidden
+                              ? 'bg-amber-500/15 text-amber-400'
+                              : 'bg-emerald-500/15 text-emerald-400'
+                          }`}
+                        >
+                          {effectivelyHidden ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
                           )}
-                          <Lock className="w-4 h-4 text-violet-400 shrink-0" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                              {item.title}
+                            </span>
+                            <span
+                              className={`px-1.5 py-[1px] rounded text-[9px] font-bold ${item.badgeClass}`}
+                            >
+                              {item.badge}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                            {item.subtitle}
+                          </div>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5">
-                        <div className="relative flex-1">
-                          <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            value={draft}
-                            onChange={(e) =>
-                              setPinDrafts((prev) => ({
-                                ...prev,
-                                [app.id]: e.target.value.replace(/\D/g, '').slice(0, 6),
-                              }))
-                            }
-                            placeholder="New 6-digit PIN"
-                            maxLength={6}
-                            className="w-full min-h-[38px] pl-8 pr-2 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs font-medium tracking-widest text-slate-900 dark:text-slate-100 placeholder:tracking-normal placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-600"
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPinDrafts((prev) => ({
-                              ...prev,
-                              [app.id]: generateRandomSixDigitPin(),
-                            }))
-                          }
-                          title="Generate random 6-digit passcode"
-                          className="min-w-[38px] min-h-[38px] rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-slate-500 dark:text-slate-300 hover:text-violet-400 flex items-center justify-center cursor-pointer"
-                          aria-label={`Generate PIN for ${app.name}`}
-                        >
-                          <RefreshCw className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isSavingThis || draft.length !== 6}
-                          onClick={() => handleSaveAppPasscode(app)}
-                          className="min-h-[38px] px-3 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-xs font-semibold shrink-0 cursor-pointer"
-                        >
-                          {isSavingThis ? 'Saving...' : 'Save'}
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={item.active}
+                        aria-label={item.title}
+                        disabled={isSaving}
+                        onClick={() => handleToggleVisibility(item.key, item.title)}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
+                          item.active ? 'bg-amber-500' : 'bg-slate-300 dark:bg-slate-700'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                            item.active ? 'translate-x-6' : 'translate-x-1'
+                          }`}
+                        />
+                      </button>
                     </div>
                   );
                 })}
               </div>
-            )}
-          </div>
-
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Live Cloud Websites ({cloudApps.length})
-              </span>
             </div>
-
-            {cloudApps.length === 0 ? (
-              <div className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-5 text-xs text-slate-500 dark:text-slate-400 text-center">
-                No websites published yet. Use the + button in Apps Hub to add websites for all users.
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {cloudApps.map((app) => (
-                  <div
-                    key={app.id}
-                    className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] px-3.5 py-2.5 flex items-center justify-between gap-3"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div
-                        className="w-9 h-9 rounded-xl flex items-center justify-center text-sm font-bold shrink-0"
-                        style={{
-                          backgroundColor: `${app.accentColor}22`,
-                          color: app.accentColor,
-                        }}
-                      >
-                        {app.name.charAt(0).toUpperCase()}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                            {app.name}
-                          </span>
-                          <span
-                            className={`px-1.5 py-[1px] rounded text-[9px] font-bold text-white ${
-                              app.tier === 'free' ? 'bg-emerald-600' : 'bg-violet-600'
-                            }`}
-                          >
-                            {app.tier.toUpperCase()}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {extractDomainLabel(app.url)}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        disabled={submitting}
-                        onClick={() => onEditApp(app)}
-                        className="p-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 cursor-pointer"
-                        aria-label={`Edit ${app.name}`}
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={submitting}
-                        onClick={() => handleDelete(app)}
-                        className="p-2 rounded-lg text-red-400 hover:text-red-300 hover:bg-red-950/40 cursor-pointer"
-                        aria-label={`Delete ${app.name}`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          )}
         </div>
       </div>
     </div>

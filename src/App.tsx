@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { Code2, Grid2x2, Home, LayoutGrid, MessageSquareMore, UserRound, X } from 'lucide-react';
+import { AccessApprovalGateView } from './components/AccessApprovalGateView';
 import { AppHubView } from './components/AppHubView';
 import { AiChatView } from './components/AiChatView';
 import { AuthGateView } from './components/AuthGateView';
@@ -31,6 +32,7 @@ import {
 import {
   generateRandomSixDigitPin,
   hashPaidPasscode,
+  isLifetimeGrant,
   loadHighScore,
   loadHubVisibility,
   loadProfile,
@@ -73,6 +75,7 @@ export default function App() {
   const [mobileCodeOpen, setMobileCodeOpen] = useState(false);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const isAndroidShell = typeof window !== 'undefined' && Boolean(window.MexiNative);
   const isOwner = isOwnerUser(currentUser);
   const provisionedPinIdsRef = useRef<Set<string>>(new Set());
@@ -137,6 +140,9 @@ export default function App() {
         setHubVisibility(visibility);
         saveHubVisibility(visibility);
         setHasCloudSnapshot(true);
+      },
+      () => {
+        setHasCloudSnapshot(true);
       }
     );
 
@@ -145,6 +151,20 @@ export default function App() {
       unsubscribeApps();
     };
   }, [syncCatalogFromServer]);
+
+  const currentUsername = normalizeAccessUsername(currentUser?.email || '');
+  const currentUserAccess = currentUsername ? userAccessGrants[currentUsername] || null : null;
+
+  useEffect(() => {
+    if (!currentUser || isOwner || !currentUserAccess || isLifetimeGrant(currentUserAccess)) return;
+    if (currentUserAccess.expiresAt <= Date.now()) return;
+    if (currentUserAccess.expiresAt - Date.now() > 86_400_000) return;
+
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [currentUser, currentUserAccess, isOwner]);
 
   useEffect(() => {
     if (!hasCloudSnapshot || !isOwner) return;
@@ -312,7 +332,7 @@ export default function App() {
     }
   };
 
-  if (!authReady) {
+  if (!authReady || (currentUser && !isOwner && !hasCloudSnapshot)) {
     return (
       <div className="w-full min-h-[var(--app-vh,100svh)] bg-[#0A0C10] flex items-center justify-center">
         <div className="w-16 h-16 rounded-2xl bg-[#14171F] border border-[#282E3D] flex items-center justify-center">
@@ -324,6 +344,23 @@ export default function App() {
 
   if (!currentUser) {
     return <AuthGateView onSuccessDisplayName={handleAuthDisplayName} />;
+  }
+
+  const hasActiveAppAccess =
+    isOwner ||
+    Boolean(
+      currentUserAccess &&
+        (isLifetimeGrant(currentUserAccess) || currentUserAccess.expiresAt > nowMs)
+    );
+
+  if (!hasActiveAppAccess) {
+    return (
+      <AccessApprovalGateView
+        user={currentUser}
+        accessGrant={currentUserAccess}
+        onSignOut={handleSignOut}
+      />
+    );
   }
 
   return (
