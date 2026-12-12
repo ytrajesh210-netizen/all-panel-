@@ -9,6 +9,9 @@ import {
   ExternalLink,
   KeyRound,
   Lock,
+  LockOpen,
+  Pin,
+  PinOff,
   Plus,
   RefreshCw,
   Search,
@@ -19,7 +22,6 @@ import {
 } from 'lucide-react';
 import {
   createHubAppInCloud,
-  deleteAppPasscodeFromCloud,
   updateHubAppInCloud,
 } from '../services/hubAppsFirestore';
 import {
@@ -32,12 +34,16 @@ import {
   extractDomainLabel,
   generateRandomSixDigitPin,
   hashPaidPasscode,
+  isAppPinRevoked,
   isLifetimeGrant,
   loadOwnerAppPins,
   loadUnlockedPaidApps,
+  loadUserPinnedApps,
+  removeUnlockedPaidApp,
   resolvePaidPasscodeHash,
   saveOwnerAppPinHint,
   saveUnlockedPaidApp,
+  saveUserPinnedApps,
   verifyPaidPasscode,
   WEBSITE_ACCENT_PALETTE,
 } from '../utils/storage';
@@ -69,9 +75,15 @@ interface AppHubViewProps {
   appPinHashes: Record<string, string>;
   userAccessGrants: Record<string, UserAccessGrant>;
   currentUserAccess: UserAccessGrant | null;
+  hasCloudSnapshot: boolean;
   visibility: HubVisibilitySettings;
+  sessionNotice: string | null;
+  onDismissSessionNotice: () => void;
+  onForceReturnToAppHub: () => void;
+  onOpenProfileTab?: () => void;
   onChangeVisibility: (next: HubVisibilitySettings) => Promise<void>;
   onSaveAppPasscode: (appId: string, pinHash: string) => Promise<void>;
+  onDeleteAppPasscode: (appId: string) => Promise<void>;
   isOwner: boolean;
   userId: string;
   ownerEmail: string;
@@ -86,9 +98,15 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   appPinHashes,
   userAccessGrants,
   currentUserAccess,
+  hasCloudSnapshot,
   visibility,
+  sessionNotice,
+  onDismissSessionNotice,
+  onForceReturnToAppHub,
+  onOpenProfileTab,
   onChangeVisibility,
   onSaveAppPasscode,
+  onDeleteAppPasscode,
   isOwner,
   userId,
   ownerEmail,
@@ -108,9 +126,19 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   const [urlError, setUrlError] = useState<string | null>(null);
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const [activeWebSite, setActiveWebSite] = useState<SavedWebsite | null>(null);
+  const [accessRequiredSite, setAccessRequiredSite] = useState<SavedWebsite | null>(null);
+  const [lockingNoticeName, setLockingNoticeName] = useState<string | null>(null);
   const [unlockTargetSite, setUnlockTargetSite] = useState<SavedWebsite | null>(null);
   const [unlockPin, setUnlockPin] = useState('');
   const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [unlockSuccessAnim, setUnlockSuccessAnim] = useState(false);
+  const [pinShakeAnim, setPinShakeAnim] = useState(false);
+  const [localAlert, setLocalAlert] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [userPinnedIds, setUserPinnedIds] = useState<string[]>(() => loadUserPinnedApps(userId));
+  const [userUnpinnedCloudIds, setUserUnpinnedCloudIds] = useState<string[]>(() =>
+    loadUserPinnedApps(`${userId}_unpinned`)
+  );
   const [unlockedApps, setUnlockedApps] = useState<Record<string, string>>(() =>
     loadUnlockedPaidApps(userId)
   );
@@ -122,7 +150,46 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
 
   useEffect(() => {
     setUnlockedApps(loadUnlockedPaidApps(userId));
+    setUserPinnedIds(loadUserPinnedApps(userId));
+    setUserUnpinnedCloudIds(loadUserPinnedApps(`${userId}_unpinned`));
   }, [userId]);
+
+  useEffect(() => {
+    const nextUnlocked = loadUnlockedPaidApps(userId);
+    let changed = false;
+    const grantActive = Boolean(
+      currentUserAccess &&
+        (isLifetimeGrant(currentUserAccess) || currentUserAccess.expiresAt > nowMs)
+    );
+    for (const [appId, savedHash] of Object.entries(nextUnlocked)) {
+      const currentHash = appPinHashes[appId];
+      const lostAccess =
+        hasCloudSnapshot &&
+        !isOwner &&
+        (!grantActive ||
+          !currentUserAccess ||
+          (!currentUserAccess.appIds.includes('all') && !currentUserAccess.appIds.includes(appId)));
+      if (isAppPinRevoked(currentHash) || (currentHash && currentHash !== savedHash) || lostAccess) {
+        delete nextUnlocked[appId];
+        removeUnlockedPaidApp(userId, appId);
+        changed = true;
+      }
+    }
+    if (changed) {
+      setUnlockedApps({ ...nextUnlocked });
+    }
+  }, [appPinHashes, currentUserAccess, hasCloudSnapshot, isOwner, nowMs, userId]);
+
+  useEffect(() => {
+    if (!currentUserAccess || isLifetimeGrant(currentUserAccess)) return;
+    if (currentUserAccess.expiresAt <= Date.now()) return;
+    if (currentUserAccess.expiresAt - Date.now() > 86_400_000) return;
+
+    const interval = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1_000);
+    return () => window.clearInterval(interval);
+  }, [currentUserAccess]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const filteredWebsites = normalizedQuery
@@ -133,6 +200,16 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
       )
     : websites;
 
+  const cloudPinnedIds = visibility.pinnedAppIds || [];
+  const isSitePinned = useCallback(
+    (appId: string) => {
+      if (userPinnedIds.includes(appId)) return true;
+      return cloudPinnedIds.includes(appId) && !userUnpinnedCloudIds.includes(appId);
+    },
+    [cloudPinnedIds, userPinnedIds, userUnpinnedCloudIds]
+  );
+
+  const pinnedApps = filteredWebsites.filter((site) => isSitePinned(site.id));
   const freeApps = filteredWebsites.filter((site) => site.tier === 'free');
   const paidApps = filteredWebsites.filter((site) => site.tier === 'paid');
   const isFreeHidden = visibility.hideFreeApps;
@@ -146,6 +223,32 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
           ? 'Paid apps hidden'
           : null;
 
+  const isAppProtected = useCallback(
+    (site: SavedWebsite) => site.tier === 'paid' || Boolean(appPinHashes[site.id]),
+    [appPinHashes]
+  );
+
+  const hasTimedAccessForApp = useCallback(
+    (site: SavedWebsite, timestamp: number = nowMs) => {
+      if (!currentUserAccess) return false;
+      const active = isLifetimeGrant(currentUserAccess) || currentUserAccess.expiresAt > timestamp;
+      if (!active) return false;
+      return currentUserAccess.appIds.includes('all') || currentUserAccess.appIds.includes(site.id);
+    },
+    [currentUserAccess, nowMs]
+  );
+
+  const isAppUnlockedForUser = useCallback(
+    (site: SavedWebsite, timestamp: number = nowMs) => {
+      if (!isAppProtected(site)) return true;
+      if (!isOwner && !hasTimedAccessForApp(site, timestamp)) return false;
+      const expectedHash = resolvePaidPasscodeHash(site.id, appPinHashes, visibility);
+      if (isAppPinRevoked(expectedHash)) return false;
+      return unlockedApps[site.id] === expectedHash;
+    },
+    [appPinHashes, hasTimedAccessForApp, isAppProtected, isOwner, nowMs, unlockedApps, visibility]
+  );
+
   const closeWebView = useCallback(() => {
     setActiveWebSite(null);
     if (pushedHistoryRef.current) {
@@ -153,6 +256,45 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
       window.history.back();
     }
   }, []);
+
+  useEffect(() => {
+    if (!activeWebSite) return;
+    if (!isAppProtected(activeWebSite)) return;
+
+    const latestSite = websites.find((w) => w.id === activeWebSite.id) || activeWebSite;
+    const pinRevoked = isAppPinRevoked(appPinHashes[latestSite.id]);
+    const stillAuthorized = !pinRevoked && isAppUnlockedForUser(latestSite, nowMs);
+
+    if (!stillAuthorized) {
+      if (unlockedApps[latestSite.id]) {
+        const cleaned = removeUnlockedPaidApp(userId, latestSite.id);
+        setUnlockedApps(cleaned);
+      }
+      window.MexiNative?.closeLiveShell?.();
+      closeWebView();
+      onForceReturnToAppHub();
+      setLockingNoticeName(latestSite.name);
+      window.setTimeout(() => {
+        setLockingNoticeName(null);
+      }, 650);
+      setLocalAlert(
+        pinRevoked
+          ? `Passcode removed for ${latestSite.name} — logged out to Apps Hub.`
+          : `Access ended for ${latestSite.name} — logged out to Apps Hub.`
+      );
+    }
+  }, [
+    activeWebSite,
+    appPinHashes,
+    closeWebView,
+    isAppProtected,
+    isAppUnlockedForUser,
+    nowMs,
+    onForceReturnToAppHub,
+    unlockedApps,
+    userId,
+    websites,
+  ]);
 
   useEffect(() => {
     if (!activeWebSite) return;
@@ -193,13 +335,16 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
 
   const openEditModal = (app: SavedWebsite) => {
     const savedHints = loadOwnerAppPins();
+    const rawHash = appPinHashes[app.id];
+    const revoked = isAppPinRevoked(rawHash);
     setEditingId(app.id);
     setSiteName(app.name);
     setSiteUrl(app.url);
     setSiteTier(app.tier);
     setAppPasscode(
       app.tier === 'paid'
-        ? savedHints[app.id] || (appPinHashes[app.id] ? '' : generateRandomSixDigitPin())
+        ? (!revoked && savedHints[app.id]) ||
+            (!rawHash || revoked ? generateRandomSixDigitPin() : '')
         : ''
     );
     setAccentColor(app.accentColor || WEBSITE_ACCENT_PALETTE[1]);
@@ -208,6 +353,62 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     setShowAdminPanel(false);
     setShowAddDialog(true);
   };
+
+  const handleTogglePinSite = useCallback(
+    async (site: SavedWebsite) => {
+      setMenuOpenId(null);
+      const currentlyPinned = isSitePinned(site.id);
+
+      if (currentlyPinned) {
+        const nextUserPins = saveUserPinnedApps(
+          userId,
+          userPinnedIds.filter((id) => id !== site.id)
+        );
+        setUserPinnedIds(nextUserPins);
+        if (cloudPinnedIds.includes(site.id)) {
+          if (isOwner) {
+            await onChangeVisibility({
+              ...visibility,
+              pinnedAppIds: cloudPinnedIds.filter((id) => id !== site.id),
+            }).catch(() => undefined);
+          } else {
+            const nextUnpinned = saveUserPinnedApps(`${userId}_unpinned`, [
+              ...userUnpinnedCloudIds,
+              site.id,
+            ]);
+            setUserUnpinnedCloudIds(nextUnpinned);
+          }
+        }
+      } else {
+        const nextUserPins = saveUserPinnedApps(userId, [...userPinnedIds, site.id]);
+        setUserPinnedIds(nextUserPins);
+        if (userUnpinnedCloudIds.includes(site.id)) {
+          const nextUnpinned = saveUserPinnedApps(
+            `${userId}_unpinned`,
+            userUnpinnedCloudIds.filter((id) => id !== site.id)
+          );
+          setUserUnpinnedCloudIds(nextUnpinned);
+        }
+        if (isOwner && !cloudPinnedIds.includes(site.id) && cloudApps.some((c) => c.id === site.id)) {
+          await onChangeVisibility({
+            ...visibility,
+            pinnedAppIds: [...cloudPinnedIds, site.id],
+          }).catch(() => undefined);
+        }
+      }
+    },
+    [
+      cloudApps,
+      cloudPinnedIds,
+      isOwner,
+      isSitePinned,
+      onChangeVisibility,
+      userId,
+      userPinnedIds,
+      userUnpinnedCloudIds,
+      visibility,
+    ]
+  );
 
   const launchSiteDirect = useCallback((site: SavedWebsite) => {
     setMenuOpenId(null);
@@ -227,29 +428,27 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     setUnlockTargetSite(null);
     setUnlockPin('');
     setUnlockError(null);
+    setUnlockSuccessAnim(false);
+    setPinShakeAnim(false);
   }, []);
 
   const handleOpenSite = (site: SavedWebsite) => {
     setMenuOpenId(null);
-    if (site.tier === 'paid' || Boolean(appPinHashes[site.id])) {
-      const hasActiveTimedAccess = Boolean(
-        currentUserAccess &&
-          (isLifetimeGrant(currentUserAccess) || currentUserAccess.expiresAt > Date.now()) &&
-          (currentUserAccess.appIds.includes('all') ||
-            currentUserAccess.appIds.includes(site.id))
-      );
-      if (hasActiveTimedAccess) {
-        launchSiteDirect(site);
+    if (isAppProtected(site)) {
+      if (!isOwner && !hasTimedAccessForApp(site)) {
+        setAccessRequiredSite(site);
         return;
       }
       const expectedHash = resolvePaidPasscodeHash(site.id, appPinHashes, visibility);
-      if (unlockedApps[site.id] === expectedHash) {
+      if (!isAppPinRevoked(expectedHash) && unlockedApps[site.id] === expectedHash) {
         launchSiteDirect(site);
         return;
       }
       setUnlockTargetSite(site);
       setUnlockPin('');
       setUnlockError(null);
+      setUnlockSuccessAnim(false);
+      setPinShakeAnim(false);
       return;
     }
     launchSiteDirect(site);
@@ -257,10 +456,11 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
 
   const handleDigitInput = useCallback(
     (digit: string) => {
-      if (!unlockTargetSite || unlockPin.length >= 6) return;
+      if (!unlockTargetSite || unlockSuccessAnim || unlockPin.length >= 6) return;
       const nextPin = `${unlockPin}${digit}`;
       setUnlockPin(nextPin);
       setUnlockError(null);
+      setPinShakeAnim(false);
 
       if (nextPin.length === 6) {
         const expectedHash = resolvePaidPasscodeHash(
@@ -272,13 +472,18 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
           const siteToOpen = unlockTargetSite;
           const nextUnlocked = saveUnlockedPaidApp(userId, siteToOpen.id, expectedHash);
           setUnlockedApps(nextUnlocked);
-          closeUnlockScreen();
-          launchSiteDirect(siteToOpen);
+          setUnlockSuccessAnim(true);
+          window.setTimeout(() => {
+            closeUnlockScreen();
+            launchSiteDirect(siteToOpen);
+          }, 420);
         } else {
+          setPinShakeAnim(true);
           setUnlockError(`Incorrect passcode for ${unlockTargetSite.name}.`);
           window.setTimeout(() => {
             setUnlockPin('');
-          }, 350);
+            setPinShakeAnim(false);
+          }, 400);
         }
       }
     },
@@ -287,6 +492,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
       closeUnlockScreen,
       launchSiteDirect,
       unlockPin,
+      unlockSuccessAnim,
       unlockTargetSite,
       userId,
       visibility,
@@ -359,7 +565,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
           await onSaveAppPasscode(editingId, hashPaidPasscode(effectivePin));
           saveOwnerAppPinHint(editingId, effectivePin);
         } else if (siteTier === 'free' && existingPinExists) {
-          await deleteAppPasscodeFromCloud(editingId);
+          await onDeleteAppPasscode(editingId);
           saveOwnerAppPinHint(editingId, '');
         }
         setShowAddDialog(false);
@@ -406,27 +612,30 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     }
   };
 
-  const renderTile = (site: SavedWebsite) => {
+  const renderTile = (site: SavedWebsite, keyPrefix: string = 'grid') => {
     const isFree = site.tier === 'free';
     const initial = site.name.trim().charAt(0).toUpperCase() || 'W';
-    const isMenuOpen = menuOpenId === site.id;
+    const isMenuOpen = menuOpenId === `${keyPrefix}_${site.id}`;
+    const pinned = isSitePinned(site.id);
+    const protectedApp = isAppProtected(site);
+    const unlockedForUser = isAppUnlockedForUser(site);
 
     return (
       <div
-        key={site.id}
-        onPointerDown={() => startLongPress(site.id)}
+        key={`${keyPrefix}_${site.id}`}
+        onPointerDown={() => startLongPress(`${keyPrefix}_${site.id}`)}
         onPointerUp={cancelLongPress}
         onPointerLeave={cancelLongPress}
         onContextMenu={(e) => {
           e.preventDefault();
-          setMenuOpenId(isMenuOpen ? null : site.id);
+          setMenuOpenId(isMenuOpen ? null : `${keyPrefix}_${site.id}`);
         }}
         className="relative flex flex-col items-center"
       >
         <button
           type="button"
           onClick={() => handleOpenSite(site)}
-          className="relative w-14 h-14 rounded-2xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] flex items-center justify-center transition-transform active:scale-95 hover:border-slate-300 dark:hover:border-slate-600 cursor-pointer"
+          className="relative w-14 h-14 rounded-2xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] hover:border-slate-300 dark:hover:border-slate-600 flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
           aria-label={`Open ${site.name}`}
         >
           <div
@@ -439,6 +648,15 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
             {initial}
           </div>
 
+          {pinned && (
+            <span
+              className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-amber-400 text-black flex items-center justify-center shadow-xs animate-mexi-unlock"
+              title="Pinned"
+            >
+              <Pin className="w-2.5 h-2.5" />
+            </span>
+          )}
+
           <span
             className={`absolute -top-1 -right-1 px-1.5 py-[1px] rounded-md text-[8px] font-bold tracking-wide text-white ${
               isFree ? 'bg-emerald-500' : 'bg-violet-600'
@@ -446,6 +664,24 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
           >
             {isFree ? 'FREE' : 'PAID'}
           </span>
+
+          {protectedApp && (
+            <span
+              key={unlockedForUser ? 'open' : 'locked'}
+              className={`absolute -bottom-1 -right-1 w-5 h-5 rounded-full border border-white dark:border-[#0A0C10] flex items-center justify-center shadow-xs ${
+                unlockedForUser
+                  ? 'bg-emerald-500 text-white animate-mexi-unlock'
+                  : 'bg-[#1B202B] text-amber-300 animate-mexi-lock'
+              }`}
+              title={unlockedForUser ? 'Unlocked' : 'Locked with passcode'}
+            >
+              {unlockedForUser ? (
+                <LockOpen className="w-2.5 h-2.5" />
+              ) : (
+                <Lock className="w-2.5 h-2.5" />
+              )}
+            </span>
+          )}
         </button>
 
         <button
@@ -457,7 +693,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
         </button>
 
         {isMenuOpen && (
-          <div className="absolute right-0 top-14 z-20 w-32 rounded-xl bg-white dark:bg-[#1B202B] border border-slate-200 dark:border-[#282E3D] shadow-lg py-1">
+          <div className="absolute right-0 top-14 z-20 w-36 rounded-xl bg-white dark:bg-[#1B202B] border border-slate-200 dark:border-[#282E3D] shadow-lg py-1">
             <button
               type="button"
               onClick={() => handleOpenSite(site)}
@@ -465,6 +701,14 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
             >
               <ExternalLink className="w-3.5 h-3.5" />
               Open
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTogglePinSite(site)}
+              className="w-full px-3 py-2 text-left text-xs font-medium text-amber-500 hover:bg-amber-500/10 flex items-center gap-2 cursor-pointer"
+            >
+              {pinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
+              {pinned ? 'Unpin' : 'Pin to Top'}
             </button>
             {!cloudApps.some((c) => c.id === site.id) && (
               <button
@@ -498,12 +742,15 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     );
   };
 
+  const activeAlertBanner = localAlert || sessionNotice;
+
   return (
     <div className="flex flex-col h-full">
       <div className="relative flex items-center justify-center px-4 pt-4 pb-2 shrink-0">
         <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
           Apps Hub
         </h2>
+
         {isOwner && (
           <div className="absolute right-3 flex items-center gap-1">
             <button
@@ -520,6 +767,23 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 pb-6 space-y-5">
+        {activeAlertBanner && (
+          <div className="rounded-2xl bg-red-500/15 border border-red-500/35 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-red-300 animate-mexi-sheet">
+            <span className="leading-snug">{activeAlertBanner}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setLocalAlert(null);
+                onDismissSessionNotice();
+              }}
+              className="p-1 text-red-300 hover:text-white cursor-pointer shrink-0"
+              aria-label="Dismiss notification"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         <div className="relative">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
@@ -571,6 +835,29 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
           </button>
         )}
 
+        {pinnedApps.length > 0 && (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="px-1.5 py-0.5 rounded-md bg-amber-500/20 text-amber-400 text-[10px] font-bold inline-flex items-center gap-1">
+                  <Pin className="w-2.5 h-2.5" />
+                  PINNED
+                </span>
+                <span className="text-xs font-semibold tracking-wider text-slate-500 dark:text-slate-400">
+                  PINNED APPS
+                </span>
+              </div>
+              <span className="text-xs font-medium text-amber-400 tabular-nums">
+                {pinnedApps.length} Pinned
+              </span>
+            </div>
+
+            <div className="grid grid-cols-4 gap-x-2.5 gap-y-4">
+              {pinnedApps.map((site) => renderTile(site, 'pinned'))}
+            </div>
+          </section>
+        )}
+
         <section className="space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -607,7 +894,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-4 gap-x-2.5 gap-y-4">
-              {freeApps.map(renderTile)}
+              {freeApps.map((site) => renderTile(site, 'free'))}
             </div>
           )}
         </section>
@@ -648,7 +935,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-4 gap-x-2.5 gap-y-4">
-              {paidApps.map(renderTile)}
+              {paidApps.map((site) => renderTile(site, 'paid'))}
             </div>
           )}
         </section>
@@ -659,7 +946,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
           style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}
         >
-          <div className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] p-5 shadow-2xl space-y-4">
+          <div className="w-full max-w-md max-h-[92%] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] p-5 shadow-2xl space-y-4">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
@@ -735,7 +1022,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
                         : 'text-slate-500 dark:text-slate-400'
                     }`}
                   >
-                    {tier === 'free' ? 'Free App' : 'Paid App'}
+                    {tier === 'free' ? 'Free (Open)' : 'Paid (Locked)'}
                   </button>
                 ))}
               </div>
@@ -854,13 +1141,12 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
 
       {unlockTargetSite && (
         <div
-          className="fixed inset-0 z-50 bg-gradient-to-b from-[#070B16] via-[#050811] to-[#020307] text-white flex flex-col justify-between px-6 py-4 select-none"
+          className="fixed inset-0 z-50 bg-gradient-to-b from-[#070B16] via-[#050811] to-[#020307] text-white flex flex-col justify-between px-6 py-4 select-none animate-mexi-sheet"
           style={{
             paddingTop: 'max(16px, env(safe-area-inset-top))',
             paddingBottom: 'max(20px, env(safe-area-inset-bottom))',
           }}
         >
-          {/* Top Bar: Subtle Back Button */}
           <div className="flex items-center justify-between shrink-0">
             <button
               type="button"
@@ -873,33 +1159,58 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
             <div className="w-10" />
           </div>
 
-          {/* Header Badge + Prompt + 6 Dots */}
           <div className="flex flex-col items-center text-center">
-            <div className="w-14 h-14 rounded-2xl bg-white text-[#0A0C10] shadow-lg flex items-center justify-center text-2xl font-extrabold">
-              {unlockTargetSite.name.trim().charAt(0).toUpperCase() || 'M'}
+            <div className="relative flex items-center justify-center">
+              <span
+                key={unlockSuccessAnim ? 'ring-unlock' : 'ring-lock'}
+                className={`absolute inset-0 rounded-2xl border-2 animate-mexi-ring pointer-events-none ${
+                  unlockSuccessAnim ? 'border-emerald-400' : 'border-violet-400'
+                }`}
+              />
+              <div
+                key={unlockSuccessAnim ? 'card-unlock' : pinShakeAnim ? 'card-relock' : 'card-lock'}
+                className={`relative w-14 h-14 rounded-2xl shadow-lg flex items-center justify-center text-2xl font-extrabold transition-colors ${
+                  unlockSuccessAnim
+                    ? 'bg-emerald-500 text-white animate-mexi-unlock'
+                    : 'bg-white text-[#0A0C10] animate-mexi-lock'
+                }`}
+              >
+                {unlockSuccessAnim ? (
+                  <LockOpen className="w-7 h-7" />
+                ) : (
+                  unlockTargetSite.name.trim().charAt(0).toUpperCase() || 'M'
+                )}
+                {!unlockSuccessAnim && (
+                  <span className="absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-violet-600 border-2 border-[#050811] flex items-center justify-center text-white animate-mexi-lock">
+                    <Lock className="w-3 h-3" />
+                  </span>
+                )}
+              </div>
             </div>
 
             <h3 className="mt-6 text-[22px] font-bold tracking-tight text-white">
-              Enter access passcode
+              {unlockSuccessAnim ? `${unlockTargetSite.name} Unlocked` : 'Enter access passcode'}
             </h3>
             <p className="mt-2 text-xs text-slate-400 leading-relaxed max-w-[270px]">
-              Please enter the 6-digit access code provided by your administrator to activate your
-              session.
+              {unlockSuccessAnim
+                ? 'Passcode verified — launching app now...'
+                : `Enter the 6-digit passcode to unlock ${unlockTargetSite.name}.`}
             </p>
 
-            {/* 6 Circular PIN Dots */}
-            <div className="mt-7 flex items-center justify-center gap-4">
+            <div className={`mt-7 flex items-center justify-center gap-4 ${pinShakeAnim ? 'animate-mexi-shake' : ''}`}>
               {[0, 1, 2, 3, 4, 5].map((index) => {
                 const filled = index < unlockPin.length;
                 return (
                   <span
                     key={index}
                     className={`w-3.5 h-3.5 rounded-full transition-all duration-150 ${
-                      unlockError
-                        ? 'border-2 border-red-500 bg-red-500/25'
-                        : filled
-                          ? 'border-2 border-white bg-white scale-110'
-                          : 'border-2 border-slate-600/80 bg-transparent'
+                      unlockSuccessAnim
+                        ? 'border-2 border-emerald-400 bg-emerald-400 scale-110'
+                        : unlockError
+                          ? 'border-2 border-red-500 bg-red-500/25'
+                          : filled
+                            ? 'border-2 border-white bg-white scale-110'
+                            : 'border-2 border-slate-600/80 bg-transparent'
                     }`}
                   />
                 );
@@ -910,18 +1221,21 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
               {unlockError && (
                 <span className="text-xs font-medium text-red-400">{unlockError}</span>
               )}
+              {unlockSuccessAnim && (
+                <span className="text-xs font-semibold text-emerald-400">Access Granted</span>
+              )}
             </div>
           </div>
 
-          {/* Numeric Keypad */}
           <div className="w-full max-w-[290px] mx-auto my-2">
             <div className="grid grid-cols-3 gap-x-6 gap-y-3.5">
               {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
                 <button
                   key={digit}
                   type="button"
+                  disabled={unlockSuccessAnim}
                   onClick={() => handleDigitInput(digit)}
-                  className="h-14 rounded-full text-2xl font-medium text-white hover:bg-white/5 active:bg-white/15 active:scale-95 transition-all flex items-center justify-center tabular-nums cursor-pointer"
+                  className="h-14 rounded-full text-2xl font-medium text-white hover:bg-white/5 active:bg-white/15 active:scale-95 transition-all flex items-center justify-center tabular-nums cursor-pointer disabled:opacity-50"
                 >
                   {digit}
                 </button>
@@ -931,8 +1245,9 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
 
               <button
                 type="button"
+                disabled={unlockSuccessAnim}
                 onClick={() => handleDigitInput('0')}
-                className="h-14 rounded-full text-2xl font-medium text-white hover:bg-white/5 active:bg-white/15 active:scale-95 transition-all flex items-center justify-center tabular-nums cursor-pointer"
+                className="h-14 rounded-full text-2xl font-medium text-white hover:bg-white/5 active:bg-white/15 active:scale-95 transition-all flex items-center justify-center tabular-nums cursor-pointer disabled:opacity-50"
               >
                 0
               </button>
@@ -940,7 +1255,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
               <button
                 type="button"
                 onClick={handleBackspaceDigit}
-                disabled={unlockPin.length === 0}
+                disabled={unlockPin.length === 0 || unlockSuccessAnim}
                 className="h-14 rounded-full text-slate-300 hover:text-white hover:bg-white/5 active:bg-white/15 active:scale-95 disabled:opacity-40 transition-all flex items-center justify-center cursor-pointer disabled:cursor-default"
                 aria-label="Delete digit"
               >
@@ -949,7 +1264,6 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
             </div>
           </div>
 
-          {/* Bottom Divider + Console / Back Link */}
           <div className="w-full max-w-[300px] mx-auto pt-3 border-t border-white/10 flex items-center justify-center shrink-0">
             {isOwner ? (
               <button
@@ -980,7 +1294,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
 
       {activeWebSite && (
         <div
-          className="fixed inset-0 z-50 bg-[#0A0C10] flex flex-col"
+          className="fixed inset-0 z-50 bg-[#0A0C10] flex flex-col animate-mexi-reveal"
           style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}
         >
           {webLoading && (
@@ -1056,6 +1370,60 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
         </div>
       )}
 
+      {accessRequiredSite && (
+        <div className="fixed inset-0 z-40 bg-black/75 backdrop-blur-xs flex items-center justify-center p-5 animate-mexi-reveal">
+          <div className="w-full max-w-sm rounded-3xl bg-[#111520] border border-[#282E3D] p-6 text-center shadow-2xl">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-violet-500/15 border border-violet-500/30 text-violet-300 flex items-center justify-center animate-mexi-lock">
+              <Lock className="w-7 h-7" />
+            </div>
+            <h3 className="mt-4 text-lg font-bold text-white">Access Required</h3>
+            <p className="mt-2 text-xs text-slate-300 leading-relaxed">
+              Copy your <span className="font-semibold text-white">@username</span> from Profile and
+              ask Admin to grant access for{' '}
+              <span className="font-semibold text-white">{accessRequiredSite.name}</span>. Once
+              granted, enter the 6-digit passcode to open.
+            </p>
+            <div className="mt-5 flex flex-col gap-2.5">
+              {onOpenProfileTab && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccessRequiredSite(null);
+                    onOpenProfileTab();
+                  }}
+                  className="w-full min-h-[44px] rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <span>Go to Profile</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setAccessRequiredSite(null)}
+                className="w-full min-h-[42px] rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 text-xs font-medium cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {lockingNoticeName && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center px-6 pointer-events-none">
+          <div className="flex flex-col items-center text-center gap-3">
+            <div className="relative flex items-center justify-center">
+              <span className="absolute inset-0 rounded-2xl border-2 border-red-400 animate-mexi-ring" />
+              <div className="w-14 h-14 rounded-2xl bg-red-500 text-white flex items-center justify-center shadow-lg animate-mexi-lock">
+                <Lock className="w-7 h-7" />
+              </div>
+            </div>
+            <div className="text-sm font-bold text-white">{lockingNoticeName} Locked</div>
+            <div className="text-xs text-slate-300">Returning to Apps Hub...</div>
+          </div>
+        </div>
+      )}
+
       {isOwner && showAdminPanel && (
         <AdminPanelModal
           ownerEmail={ownerEmail}
@@ -1065,6 +1433,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
           visibility={visibility}
           onChangeVisibility={onChangeVisibility}
           onSaveAppPasscode={onSaveAppPasscode}
+          onDeleteAppPasscode={onDeleteAppPasscode}
           onEditApp={openEditModal}
           onClose={() => setShowAdminPanel(false)}
         />

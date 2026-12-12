@@ -8,6 +8,8 @@ import {
   KeyRound,
   Lock,
   Pencil,
+  Pin,
+  PinOff,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -33,6 +35,7 @@ import {
   formatRemainingAccessLabel,
   generateRandomSixDigitPin,
   hashPaidPasscode,
+  isAppPinRevoked,
   isLifetimeGrant,
   loadOwnerAppPins,
   normalizeAccessUsername,
@@ -69,6 +72,7 @@ interface AdminPanelModalProps {
   visibility: HubVisibilitySettings;
   onChangeVisibility: (next: HubVisibilitySettings) => Promise<void>;
   onSaveAppPasscode: (appId: string, pinHash: string) => Promise<void>;
+  onDeleteAppPasscode: (appId: string) => Promise<void>;
   onEditApp: (app: SavedWebsite) => void;
   onClose: () => void;
 }
@@ -81,6 +85,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   visibility,
   onChangeVisibility,
   onSaveAppPasscode,
+  onDeleteAppPasscode,
   onEditApp,
   onClose,
 }) => {
@@ -102,12 +107,25 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [grantAllPaid, setGrantAllPaid] = useState(true);
   const [grantAppIds, setGrantAppIds] = useState<string[]>([]);
   const [savingAccessUser, setSavingAccessUser] = useState<string | null>(null);
+  const [togglingPinId, setTogglingPinId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
     setOwnerAppPins(loadOwnerAppPins());
   }, [appPinHashes]);
+
+  useEffect(() => {
+    const hasShortActiveGrant = Object.values(userAccessGrants).some(
+      (g) => !isLifetimeGrant(g) && g.expiresAt > Date.now() && g.expiresAt - Date.now() <= 86_400_000
+    );
+    if (!hasShortActiveGrant) return;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 5_000);
+    return () => window.clearInterval(timer);
+  }, [userAccessGrants]);
 
   const handleToggleVisibility = async (
     key: 'hideFreeApps' | 'hidePaidApps',
@@ -191,6 +209,58 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       }
     } finally {
       setSavingPinAppId(null);
+    }
+  };
+
+  const handleDeleteAppPasscode = async (app: SavedWebsite) => {
+    setSavingPinAppId(app.id);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      await onDeleteAppPasscode(app.id);
+      const updatedHints = saveOwnerAppPinHint(app.id, '');
+      setOwnerAppPins(updatedHints);
+      setPinDrafts((prev) => ({ ...prev, [app.id]: '' }));
+      setStatusMessage(`Deleted passcode for "${app.name}". Active users logged out to Apps Hub.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.toLowerCase().includes('permission')) {
+        setErrorMessage(
+          'Firestore Rules blocked update. Publish the Firestore Rules in Firebase Console first.'
+        );
+      } else {
+        setErrorMessage(`Unable to delete passcode for "${app.name}". Check connection.`);
+      }
+    } finally {
+      setSavingPinAppId(null);
+    }
+  };
+
+  const cloudPinnedIds = visibility.pinnedAppIds || [];
+
+  const handleToggleCloudPin = async (app: SavedWebsite) => {
+    const currentlyPinned = cloudPinnedIds.includes(app.id);
+    const nextPinned = currentlyPinned
+      ? cloudPinnedIds.filter((id) => id !== app.id)
+      : [...cloudPinnedIds, app.id];
+
+    setTogglingPinId(app.id);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      await onChangeVisibility({
+        ...visibility,
+        pinnedAppIds: nextPinned,
+      });
+      setStatusMessage(
+        currentlyPinned
+          ? `Unpinned "${app.name}" for all users`
+          : `Pinned "${app.name}" to top of Apps Hub`
+      );
+    } catch {
+      setErrorMessage(`Unable to update pin status for "${app.name}".`);
+    } finally {
+      setTogglingPinId(null);
     }
   };
 
@@ -431,7 +501,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
                     <Users className="w-3.5 h-3.5 text-emerald-400" />
-                    Approve User Login (@username)
+                    User Access by @username
                   </span>
                   <span className="text-[11px] font-medium text-emerald-400">
                     Separate per user
@@ -619,13 +689,13 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                 {filteredGrants.length === 0 ? (
                   <div className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-4 text-xs text-slate-500 dark:text-slate-400 text-center">
                     {accessGrantsList.length === 0
-                      ? 'No users approved yet. Unapproved users stay locked at the approval screen until you add their @username above.'
+                      ? 'No users granted access yet. Paste a user @username from their Profile above to grant timed access.'
                       : 'No matching username found.'}
                   </div>
                 ) : (
                   <div className="space-y-2.5">
                     {filteredGrants.map((grant) => {
-                      const status = formatRemainingAccessLabel(grant);
+                      const status = formatRemainingAccessLabel(grant, nowMs);
                       const lifetime = isLifetimeGrant(grant);
                       const extendLabel =
                         grant.durationUnit === 'minutes'
@@ -672,7 +742,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
                           <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-[#1E2433]">
                             <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                              {status.active ? status.text : 'Login blocked (Expired)'}
+                              {status.active ? status.text : 'Access expired (Passcode required)'}
                             </span>
 
                             <div className="flex items-center gap-1.5 shrink-0">
@@ -734,8 +804,10 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                 ) : (
                   <div className="space-y-2.5">
                     {paidAppsList.map((app) => {
-                      const hasPerAppHash = Boolean(appPinHashes[app.id]);
-                      const hintPin = ownerAppPins[app.id];
+                      const rawPinHash = appPinHashes[app.id];
+                      const pinRevoked = isAppPinRevoked(rawPinHash);
+                      const hasPerAppHash = Boolean(rawPinHash) && !pinRevoked;
+                      const hintPin = pinRevoked ? '' : ownerAppPins[app.id];
                       const draft = pinDrafts[app.id] ?? '';
                       const isSavingThis = savingPinAppId === app.id;
                       return (
@@ -758,12 +830,20 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                                 <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                                   {app.name}
                                 </div>
-                                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                  {hintPin
-                                    ? `Active PIN: ${hintPin}`
-                                    : hasPerAppHash
-                                      ? 'Unique PIN active'
-                                      : `Default PIN: ${DEFAULT_PAID_PASSCODE}`}
+                                <div
+                                  className={`text-[11px] ${
+                                    pinRevoked
+                                      ? 'text-red-400 font-medium'
+                                      : 'text-slate-500 dark:text-slate-400'
+                                  }`}
+                                >
+                                  {pinRevoked
+                                    ? 'Passcode deleted • App locked'
+                                    : hintPin
+                                      ? `Active PIN: ${hintPin}`
+                                      : hasPerAppHash
+                                        ? 'Unique PIN active'
+                                        : `Default PIN: ${DEFAULT_PAID_PASSCODE}`}
                                 </div>
                               </div>
                             </div>
@@ -793,7 +873,24 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                                   )}
                                 </button>
                               )}
-                              <Lock className="w-4 h-4 text-violet-400 shrink-0" />
+                              {!pinRevoked && (
+                                <button
+                                  type="button"
+                                  disabled={isSavingThis}
+                                  onClick={() => handleDeleteAppPasscode(app)}
+                                  title={`Delete passcode for ${app.name} and log out users`}
+                                  aria-label={`Delete passcode for ${app.name}`}
+                                  className="px-2 py-1 rounded-lg bg-red-500/15 hover:bg-red-500/25 disabled:opacity-50 text-[10px] font-semibold text-red-400 inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  Delete
+                                </button>
+                              )}
+                              <Lock
+                                className={`w-4 h-4 shrink-0 ${
+                                  pinRevoked ? 'text-red-400' : 'text-violet-400'
+                                }`}
+                              />
                             </div>
                           </div>
 
@@ -894,6 +991,32 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                         </div>
 
                         <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={togglingPinId === app.id}
+                            onClick={() => handleToggleCloudPin(app)}
+                            className={`p-2 rounded-lg transition-colors cursor-pointer ${
+                              cloudPinnedIds.includes(app.id)
+                                ? 'text-amber-400 bg-amber-500/15 hover:bg-amber-500/25'
+                                : 'text-slate-400 hover:text-amber-400 hover:bg-slate-800'
+                            }`}
+                            title={
+                              cloudPinnedIds.includes(app.id)
+                                ? `Unpin ${app.name} from top`
+                                : `Pin ${app.name} to top`
+                            }
+                            aria-label={
+                              cloudPinnedIds.includes(app.id)
+                                ? `Unpin ${app.name}`
+                                : `Pin ${app.name}`
+                            }
+                          >
+                            {cloudPinnedIds.includes(app.id) ? (
+                              <PinOff className="w-3.5 h-3.5" />
+                            ) : (
+                              <Pin className="w-3.5 h-3.5" />
+                            )}
+                          </button>
                           <button
                             type="button"
                             disabled={submitting}

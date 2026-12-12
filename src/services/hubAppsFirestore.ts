@@ -39,17 +39,29 @@ function encodeVisibilityUrl(settings: HubVisibilitySettings): string {
   const hideFree = settings.hideFreeApps ? '1' : '0';
   const hidePaid = settings.hidePaidApps ? '1' : '0';
   const pinHash = settings.paidPasscodeHash ? encodeURIComponent(settings.paidPasscodeHash) : '';
-  return `https://visibility.mexi.local/?hideAll=${hideAll}&hideFree=${hideFree}&hidePaid=${hidePaid}${pinHash ? `&pinHash=${pinHash}` : ''}`;
+  const pinnedList = Array.isArray(settings.pinnedAppIds)
+    ? settings.pinnedAppIds.filter(Boolean).join(',')
+    : '';
+  const pinnedParam = pinnedList ? `&pinned=${encodeURIComponent(pinnedList)}` : '';
+  return `https://visibility.mexi.local/?hideAll=${hideAll}&hideFree=${hideFree}&hidePaid=${hidePaid}${pinHash ? `&pinHash=${pinHash}` : ''}${pinnedParam}`;
 }
 
 function decodeVisibilityUrl(rawUrl: string): HubVisibilitySettings {
   try {
     const parsed = new URL(rawUrl);
+    const rawPinned = parsed.searchParams.get('pinned') || '';
+    const pinnedAppIds = rawPinned
+      ? rawPinned
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
     return {
       hideAllApps: parsed.searchParams.get('hideAll') === '1',
       hideFreeApps: parsed.searchParams.get('hideFree') === '1',
       hidePaidApps: parsed.searchParams.get('hidePaid') === '1',
       paidPasscodeHash: parsed.searchParams.get('pinHash') || '',
+      pinnedAppIds,
     };
   } catch {
     return { ...DEFAULT_HUB_VISIBILITY };
@@ -248,15 +260,10 @@ export async function saveAppPasscodeInCloud(appId: string, pinHash: string): Pr
   }
 }
 
-export async function deleteAppPasscodeFromCloud(appId: string): Promise<void> {
-  const cleanAppId = sanitizeHubAppId(appId);
-  const pinDocId = getAppPinDocId(cleanAppId);
-  const ref = doc(db, COLLECTION_PATH, pinDocId);
-  try {
-    await deleteDoc(ref);
-  } catch {
-    // Ignore if PIN doc does not exist
-  }
+export async function deleteAppPasscodeFromCloud(appId: string): Promise<string> {
+  const revokedHash = `revoked_${Date.now()}`;
+  await saveAppPasscodeInCloud(appId, revokedHash);
+  return revokedHash;
 }
 
 export async function grantUserAccessInCloud(input: {

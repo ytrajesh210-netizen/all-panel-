@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { Code2, Grid2x2, Home, LayoutGrid, MessageSquareMore, UserRound, X } from 'lucide-react';
-import { AccessApprovalGateView } from './components/AccessApprovalGateView';
 import { AppHubView } from './components/AppHubView';
 import { AiChatView } from './components/AiChatView';
 import { AuthGateView } from './components/AuthGateView';
@@ -17,6 +16,7 @@ import {
   testFirestoreConnection,
 } from './firebase';
 import {
+  deleteAppPasscodeFromCloud,
   saveAppPasscodeInCloud,
   saveHubVisibilityInCloud,
   subscribeToHubApps,
@@ -32,13 +32,16 @@ import {
 import {
   generateRandomSixDigitPin,
   hashPaidPasscode,
+  isAppPinRevoked,
   isLifetimeGrant,
   loadHighScore,
   loadHubVisibility,
   loadProfile,
+  loadUnlockedPaidApps,
   loadWebsites,
   normalizeAccessUsername,
   normalizeWebsiteUrl,
+  removeUnlockedPaidApp,
   saveHighScore,
   saveHubVisibility,
   saveOwnerAppPinHint,
@@ -76,9 +79,12 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const isAndroidShell = typeof window !== 'undefined' && Boolean(window.MexiNative);
   const isOwner = isOwnerUser(currentUser);
   const provisionedPinIdsRef = useRef<Set<string>>(new Set());
+  const wasTimedAccessActiveRef = useRef(false);
+  const prevPinHashesRef = useRef<Record<string, string> | null>(null);
 
   const syncCatalogFromServer = useCallback(async () => {
     try {
@@ -156,15 +162,86 @@ export default function App() {
   const currentUserAccess = currentUsername ? userAccessGrants[currentUsername] || null : null;
 
   useEffect(() => {
-    if (!currentUser || isOwner || !currentUserAccess || isLifetimeGrant(currentUserAccess)) return;
+    if (!currentUser) {
+      wasTimedAccessActiveRef.current = false;
+      prevPinHashesRef.current = null;
+      return;
+    }
+    if (isOwner || !currentUserAccess || isLifetimeGrant(currentUserAccess)) return;
     if (currentUserAccess.expiresAt <= Date.now()) return;
     if (currentUserAccess.expiresAt - Date.now() > 86_400_000) return;
 
     const timer = window.setInterval(() => {
       setNowMs(Date.now());
-    }, 15_000);
+    }, 1_000);
     return () => window.clearInterval(timer);
   }, [currentUser, currentUserAccess, isOwner]);
+
+  useEffect(() => {
+    if (!currentUser || !hasCloudSnapshot || isOwner) return;
+    const activeNow = Boolean(
+      currentUserAccess &&
+        (isLifetimeGrant(currentUserAccess) || currentUserAccess.expiresAt > nowMs)
+    );
+    const unlockedMap = loadUnlockedPaidApps(currentUser.uid);
+    for (const appId of Object.keys(unlockedMap)) {
+      const coveredByGrant =
+        activeNow &&
+        Boolean(
+          currentUserAccess &&
+            (currentUserAccess.appIds.includes('all') || currentUserAccess.appIds.includes(appId))
+        );
+      if (!coveredByGrant) {
+        removeUnlockedPaidApp(currentUser.uid, appId);
+      }
+    }
+    if (wasTimedAccessActiveRef.current && !activeNow) {
+      window.MexiNative?.closeLiveShell?.();
+      setSessionNotice('Your access time ended or was removed by admin. Returned to Apps Hub.');
+      setActiveTab('app_hub');
+    }
+    wasTimedAccessActiveRef.current = activeNow;
+  }, [currentUser, currentUserAccess, hasCloudSnapshot, isOwner, nowMs]);
+
+  useEffect(() => {
+    if (!currentUser || !hasCloudSnapshot) return;
+    const prevPins = prevPinHashesRef.current;
+    const unlockedMap = loadUnlockedPaidApps(currentUser.uid);
+
+    if (prevPins === null) {
+      for (const [appId, savedHash] of Object.entries(unlockedMap)) {
+        const currentHash = appPinHashes[appId];
+        if (isAppPinRevoked(currentHash) || (currentHash && currentHash !== savedHash)) {
+          removeUnlockedPaidApp(currentUser.uid, appId);
+        }
+      }
+      prevPinHashesRef.current = appPinHashes;
+      return;
+    }
+
+    let revokedForUser = false;
+    const allIds = new Set([...Object.keys(prevPins), ...Object.keys(appPinHashes)]);
+    for (const appId of allIds) {
+      const prevHash = prevPins[appId];
+      const nextHash = appPinHashes[appId];
+      if (prevHash !== nextHash) {
+        const hadUnlocked = Boolean(unlockedMap[appId]);
+        if (hadUnlocked || isAppPinRevoked(nextHash)) {
+          removeUnlockedPaidApp(currentUser.uid, appId);
+          if (!isOwner && (hadUnlocked || isAppPinRevoked(nextHash))) {
+            revokedForUser = true;
+          }
+        }
+      }
+    }
+    prevPinHashesRef.current = appPinHashes;
+
+    if (revokedForUser) {
+      window.MexiNative?.closeLiveShell?.();
+      setSessionNotice('Passcode deleted or updated by admin. Returned to Apps Hub.');
+      setActiveTab('app_hub');
+    }
+  }, [appPinHashes, currentUser, hasCloudSnapshot, isOwner]);
 
   useEffect(() => {
     if (!hasCloudSnapshot || !isOwner) return;
@@ -332,7 +409,20 @@ export default function App() {
     }
   };
 
-  if (!authReady || (currentUser && !isOwner && !hasCloudSnapshot)) {
+  const handleDeleteAppPasscode = async (appId: string) => {
+    const previous = appPinHashes;
+    const optimisticHash = `revoked_${Date.now()}`;
+    setAppPinHashes((prev) => ({ ...prev, [appId]: optimisticHash }));
+    try {
+      const revokedHash = await deleteAppPasscodeFromCloud(appId);
+      setAppPinHashes((prev) => ({ ...prev, [appId]: revokedHash }));
+    } catch (err) {
+      setAppPinHashes(previous);
+      throw err;
+    }
+  };
+
+  if (!authReady) {
     return (
       <div className="w-full min-h-[var(--app-vh,100svh)] bg-[#0A0C10] flex items-center justify-center">
         <div className="w-16 h-16 rounded-2xl bg-[#14171F] border border-[#282E3D] flex items-center justify-center">
@@ -344,23 +434,6 @@ export default function App() {
 
   if (!currentUser) {
     return <AuthGateView onSuccessDisplayName={handleAuthDisplayName} />;
-  }
-
-  const hasActiveAppAccess =
-    isOwner ||
-    Boolean(
-      currentUserAccess &&
-        (isLifetimeGrant(currentUserAccess) || currentUserAccess.expiresAt > nowMs)
-    );
-
-  if (!hasActiveAppAccess) {
-    return (
-      <AccessApprovalGateView
-        user={currentUser}
-        accessGrant={currentUserAccess}
-        onSignOut={handleSignOut}
-      />
-    );
   }
 
   return (
@@ -421,12 +494,16 @@ export default function App() {
                   cloudApps={cloudApps}
                   appPinHashes={appPinHashes}
                   userAccessGrants={userAccessGrants}
-                  currentUserAccess={
-                    userAccessGrants[normalizeAccessUsername(currentUser.email || '')] || null
-                  }
+                  currentUserAccess={currentUserAccess}
+                  hasCloudSnapshot={hasCloudSnapshot}
                   visibility={hubVisibility}
+                  sessionNotice={sessionNotice}
+                  onDismissSessionNotice={() => setSessionNotice(null)}
+                  onForceReturnToAppHub={() => setActiveTab('app_hub')}
+                  onOpenProfileTab={() => setActiveTab('profile')}
                   onChangeVisibility={handleChangeVisibility}
                   onSaveAppPasscode={handleSaveAppPasscode}
+                  onDeleteAppPasscode={handleDeleteAppPasscode}
                   isOwner={isOwner}
                   userId={currentUser.uid}
                   ownerEmail={currentUser.email || ''}
@@ -446,9 +523,7 @@ export default function App() {
                   highScore={highScore}
                   currentUser={currentUser}
                   isOwner={isOwner}
-                  userAccessGrant={
-                    userAccessGrants[normalizeAccessUsername(currentUser.email || '')] || null
-                  }
+                  userAccessGrant={currentUserAccess}
                   onSignOut={handleSignOut}
                   onUpdateProfile={handleUpdateProfile}
                   onSelectAppTab={() => setActiveTab('app_hub')}

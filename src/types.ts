@@ -20,6 +20,7 @@ export interface HubVisibilitySettings {
   hideFreeApps: boolean;
   hidePaidApps: boolean;
   paidPasscodeHash?: string;
+  pinnedAppIds?: string[];
 }
 
 export type AccessDurationUnit = 'minutes' | 'days' | 'months' | 'lifetime';
