@@ -102,6 +102,12 @@ class RemoteCatalogService {
                     val name = fields["name"]?.stringValue?.trim().orEmpty()
                     val url = fields["url"]?.stringValue?.trim().orEmpty()
                     if (
+                        id.startsWith("hub_pin_") ||
+                        name == "SYS_APP_PIN"
+                    ) {
+                        return@mapNotNull null
+                    }
+                    if (
                         id == "hub_visibility_config" ||
                         id == "__hub_visibility__" ||
                         name == "SYS_VISIBILITY_CONFIG" ||

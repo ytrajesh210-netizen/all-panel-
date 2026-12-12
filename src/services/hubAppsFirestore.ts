@@ -18,6 +18,8 @@ import { DEFAULT_HUB_VISIBILITY, normalizeWebsiteUrl } from '../utils/storage';
 const COLLECTION_PATH = 'hub_apps';
 export const VISIBILITY_DOC_ID = 'hub_visibility_config';
 const VISIBILITY_DOC_NAME = 'SYS_VISIBILITY_CONFIG';
+const APP_PIN_DOC_PREFIX = 'hub_pin_';
+const APP_PIN_DOC_NAME = 'SYS_APP_PIN';
 
 function encodeVisibilityUrl(settings: HubVisibilitySettings): string {
   const hideAll = settings.hideAllApps ? '1' : '0';
@@ -41,6 +43,30 @@ function decodeVisibilityUrl(rawUrl: string): HubVisibilitySettings {
   }
 }
 
+export function getAppPinDocId(appId: string): string {
+  return sanitizeHubAppId(`${APP_PIN_DOC_PREFIX}${appId}`);
+}
+
+function encodeAppPinUrl(appId: string, pinHash: string): string {
+  return `https://pin.mexi.local/?appId=${encodeURIComponent(appId)}&pinHash=${encodeURIComponent(pinHash)}`;
+}
+
+function decodeAppPinUrl(rawUrl: string, fallbackDocId: string): { appId: string; pinHash: string } | null {
+  try {
+    const parsed = new URL(rawUrl);
+    const appId =
+      parsed.searchParams.get('appId') ||
+      (fallbackDocId.startsWith(APP_PIN_DOC_PREFIX)
+        ? fallbackDocId.slice(APP_PIN_DOC_PREFIX.length)
+        : '');
+    const pinHash = parsed.searchParams.get('pinHash') || '';
+    if (!appId || !pinHash) return null;
+    return { appId, pinHash };
+  } catch {
+    return null;
+  }
+}
+
 export function sanitizeHubAppId(rawId?: string): string {
   const base = (rawId || `app_${Date.now()}`)
     .trim()
@@ -55,14 +81,19 @@ export function normalizeHexColor(color: string): string {
 }
 
 export function subscribeToHubApps(
-  onData: (apps: SavedWebsite[], visibility: HubVisibilitySettings) => void,
+  onData: (
+    apps: SavedWebsite[],
+    visibility: HubVisibilitySettings,
+    appPinHashes: Record<string, string>
+  ) => void,
   onError?: (err: unknown) => void
 ): () => void {
-  const q = query(collection(db, COLLECTION_PATH), limit(100));
+  const q = query(collection(db, COLLECTION_PATH), limit(200));
   return onSnapshot(
     q,
     (snapshot) => {
       let visibility: HubVisibilitySettings = { ...DEFAULT_HUB_VISIBILITY };
+      const appPinHashes: Record<string, string> = {};
       const apps: SavedWebsite[] = [];
 
       for (const docSnap of snapshot.docs) {
@@ -73,6 +104,18 @@ export function subscribeToHubApps(
 
         if (docSnap.id === VISIBILITY_DOC_ID || id === VISIBILITY_DOC_ID || name === VISIBILITY_DOC_NAME) {
           visibility = decodeVisibilityUrl(rawUrl);
+          continue;
+        }
+
+        if (
+          docSnap.id.startsWith(APP_PIN_DOC_PREFIX) ||
+          id.startsWith(APP_PIN_DOC_PREFIX) ||
+          name === APP_PIN_DOC_NAME
+        ) {
+          const decoded = decodeAppPinUrl(rawUrl, id);
+          if (decoded) {
+            appPinHashes[decoded.appId] = decoded.pinHash;
+          }
           continue;
         }
 
@@ -89,7 +132,7 @@ export function subscribeToHubApps(
         });
       }
 
-      onData(apps, visibility);
+      onData(apps, visibility, appPinHashes);
     },
     (error) => {
       const code = (error as { code?: string })?.code || '';
@@ -99,6 +142,46 @@ export function subscribeToHubApps(
       onError?.(error);
     }
   );
+}
+
+export async function saveAppPasscodeInCloud(appId: string, pinHash: string): Promise<void> {
+  const cleanAppId = sanitizeHubAppId(appId);
+  const pinDocId = getAppPinDocId(cleanAppId);
+  const ref = doc(db, COLLECTION_PATH, pinDocId);
+  const url = encodeAppPinUrl(cleanAppId, pinHash);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        url,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: pinDocId,
+        name: APP_PIN_DOC_NAME,
+        url,
+        accentColor: '#000000',
+        tier: 'free',
+        isStarter: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${COLLECTION_PATH}/${pinDocId}`);
+  }
+}
+
+export async function deleteAppPasscodeFromCloud(appId: string): Promise<void> {
+  const cleanAppId = sanitizeHubAppId(appId);
+  const pinDocId = getAppPinDocId(cleanAppId);
+  const ref = doc(db, COLLECTION_PATH, pinDocId);
+  try {
+    await deleteDoc(ref);
+  } catch {
+    // Ignore if PIN doc does not exist
+  }
 }
 
 export async function saveHubVisibilityInCloud(settings: HubVisibilitySettings): Promise<void> {
@@ -192,6 +275,8 @@ export async function deleteHubAppFromCloud(id: string): Promise<void> {
   const ref = doc(db, COLLECTION_PATH, cleanId);
   try {
     await deleteDoc(ref);
+    const pinRef = doc(db, COLLECTION_PATH, getAppPinDocId(cleanId));
+    await deleteDoc(pinRef).catch(() => undefined);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `${COLLECTION_PATH}/${cleanId}`);
   }

@@ -1,13 +1,26 @@
-import React, { useState } from 'react';
-import { Copy, Eye, EyeOff, KeyRound, Lock, Pencil, ShieldCheck, Trash2, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Lock,
+  Pencil,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { HubVisibilitySettings, SavedWebsite } from '../types';
 import { deleteHubAppFromCloud } from '../services/hubAppsFirestore';
 import {
   DEFAULT_PAID_PASSCODE,
   extractDomainLabel,
+  generateRandomSixDigitPin,
   hashPaidPasscode,
-  loadOwnerPinHint,
-  saveOwnerPinHint,
+  loadOwnerAppPins,
+  saveOwnerAppPinHint,
 } from '../utils/storage';
 
 const OWNER_FIRESTORE_RULES = `rules_version = '2';
@@ -33,8 +46,10 @@ service cloud.firestore {
 interface AdminPanelModalProps {
   ownerEmail: string;
   cloudApps: SavedWebsite[];
+  appPinHashes: Record<string, string>;
   visibility: HubVisibilitySettings;
   onChangeVisibility: (next: HubVisibilitySettings) => Promise<void>;
+  onSaveAppPasscode: (appId: string, pinHash: string) => Promise<void>;
   onEditApp: (app: SavedWebsite) => void;
   onClose: () => void;
 }
@@ -42,8 +57,10 @@ interface AdminPanelModalProps {
 export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   ownerEmail,
   cloudApps,
+  appPinHashes,
   visibility,
   onChangeVisibility,
+  onSaveAppPasscode,
   onEditApp,
   onClose,
 }) => {
@@ -51,12 +68,18 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [savingVisibilityKey, setSavingVisibilityKey] = useState<keyof HubVisibilitySettings | null>(
     null
   );
-  const [savingPasscode, setSavingPasscode] = useState(false);
-  const [newPasscode, setNewPasscode] = useState('');
-  const [showNewPasscode, setShowNewPasscode] = useState(false);
-  const [ownerPinHint, setOwnerPinHint] = useState(() => loadOwnerPinHint());
+  const [savingPinAppId, setSavingPinAppId] = useState<string | null>(null);
+  const [pinDrafts, setPinDrafts] = useState<Record<string, string>>({});
+  const [ownerAppPins, setOwnerAppPins] = useState<Record<string, string>>(() =>
+    loadOwnerAppPins()
+  );
+  const [copiedPinAppId, setCopiedPinAppId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    setOwnerAppPins(loadOwnerAppPins());
+  }, [appPinHashes]);
 
   const handleToggleVisibility = async (
     key: 'hideFreeApps' | 'hidePaidApps',
@@ -111,32 +134,24 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     }
   };
 
-  const hasCustomPasscode = Boolean(
-    visibility.paidPasscodeHash && /^[0-9a-f]{64}$/i.test(visibility.paidPasscodeHash)
-  );
-
-  const handleSavePasscode = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanPin = newPasscode.trim();
-    if (cleanPin.length < 4) {
-      setErrorMessage('Passcode must be at least 4 characters or digits.');
+  const handleSaveAppPasscode = async (app: SavedWebsite) => {
+    const cleanPin = (pinDrafts[app.id] || '').trim();
+    if (!/^\d{6}$/.test(cleanPin)) {
+      setErrorMessage(`Enter a 6-digit passcode for "${app.name}".`);
       return;
     }
 
-    setSavingPasscode(true);
+    setSavingPinAppId(app.id);
     setErrorMessage(null);
     setStatusMessage(null);
 
     try {
       const nextHash = hashPaidPasscode(cleanPin);
-      await onChangeVisibility({
-        ...visibility,
-        paidPasscodeHash: nextHash,
-      });
-      saveOwnerPinHint(cleanPin);
-      setOwnerPinHint(cleanPin);
-      setNewPasscode('');
-      setStatusMessage('Paid Apps Passcode updated live for all users');
+      await onSaveAppPasscode(app.id, nextHash);
+      const updatedHints = saveOwnerAppPinHint(app.id, cleanPin);
+      setOwnerAppPins(updatedHints);
+      setPinDrafts((prev) => ({ ...prev, [app.id]: '' }));
+      setStatusMessage(`Passcode ${cleanPin} saved for "${app.name}" only`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.toLowerCase().includes('permission')) {
@@ -144,32 +159,14 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
           'Firestore Rules blocked update. Publish the Firestore Rules in Firebase Console first.'
         );
       } else {
-        setErrorMessage('Unable to update passcode. Check connection and try again.');
+        setErrorMessage(`Unable to update passcode for "${app.name}". Check connection.`);
       }
     } finally {
-      setSavingPasscode(false);
+      setSavingPinAppId(null);
     }
   };
 
-  const handleResetDefaultPasscode = async () => {
-    setSavingPasscode(true);
-    setErrorMessage(null);
-    setStatusMessage(null);
-    try {
-      await onChangeVisibility({
-        ...visibility,
-        paidPasscodeHash: '',
-      });
-      saveOwnerPinHint('');
-      setOwnerPinHint('');
-      setNewPasscode('');
-      setStatusMessage(`Paid Apps Passcode reset to default (${DEFAULT_PAID_PASSCODE})`);
-    } catch {
-      setErrorMessage('Unable to reset passcode. Check connection and try again.');
-    } finally {
-      setSavingPasscode(false);
-    }
-  };
+  const paidAppsList = cloudApps.filter((a) => a.tier === 'paid');
 
   const freeCount = cloudApps.filter((a) => a.tier === 'free').length;
   const paidCount = cloudApps.filter((a) => a.tier === 'paid').length;
@@ -332,85 +329,134 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
             </div>
           </div>
 
-          {/* Paid Apps Passcode Control */}
+          {/* Separate Per-App Paid Passcodes */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Paid Apps Passcode
+                Paid App Passcodes ({paidAppsList.length})
               </span>
               <span className="text-[11px] font-medium text-violet-400">
-                {hasCustomPasscode
-                  ? ownerPinHint
-                    ? `Current: ${ownerPinHint}`
-                    : 'Custom PIN active'
-                  : `Default: ${DEFAULT_PAID_PASSCODE}`}
+                1 Code = 1 App
               </span>
             </div>
 
-            <form
-              onSubmit={handleSavePasscode}
-              className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-3.5 space-y-2.5"
-            >
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-violet-500/15 text-violet-400 flex items-center justify-center shrink-0">
-                  <Lock className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    Lock All Paid Apps
-                  </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Required before opening any current or future Paid app
-                  </div>
-                </div>
+            {paidAppsList.length === 0 ? (
+              <div className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-4 text-xs text-slate-500 dark:text-slate-400 text-center">
+                No paid apps yet. Add a Paid app via + in Apps Hub to assign its own 6-digit
+                passcode.
               </div>
+            ) : (
+              <div className="space-y-2.5">
+                {paidAppsList.map((app) => {
+                  const hasPerAppHash = Boolean(appPinHashes[app.id]);
+                  const hintPin = ownerAppPins[app.id];
+                  const draft = pinDrafts[app.id] ?? '';
+                  const isSavingThis = savingPinAppId === app.id;
+                  return (
+                    <div
+                      key={app.id}
+                      className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-3.5 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div
+                            className="w-8 h-8 rounded-xl flex items-center justify-center text-xs font-bold shrink-0"
+                            style={{
+                              backgroundColor: `${app.accentColor}22`,
+                              color: app.accentColor,
+                            }}
+                          >
+                            {app.name.charAt(0).toUpperCase()}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {app.name}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {hintPin
+                                ? `Active PIN: ${hintPin}`
+                                : hasPerAppHash
+                                  ? 'Unique PIN active'
+                                  : `Default PIN: ${DEFAULT_PAID_PASSCODE}`}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {hintPin && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(hintPin);
+                                setCopiedPinAppId(app.id);
+                                window.setTimeout(() => setCopiedPinAppId(null), 1500);
+                              }}
+                              title={`Copy PIN for ${app.name}`}
+                              aria-label={`Copy PIN for ${app.name}`}
+                              className="px-2 py-1 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 text-[10px] font-semibold text-violet-300 inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              {copiedPinAppId === app.id ? (
+                                <>
+                                  <Check className="w-3 h-3 text-emerald-400" />
+                                  Copied
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3" />
+                                  Copy
+                                </>
+                              )}
+                            </button>
+                          )}
+                          <Lock className="w-4 h-4 text-violet-400 shrink-0" />
+                        </div>
+                      </div>
 
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1">
-                  <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type={showNewPasscode ? 'text' : 'password'}
-                    inputMode="numeric"
-                    value={newPasscode}
-                    onChange={(e) => setNewPasscode(e.target.value)}
-                    placeholder="Enter new passcode (min 4)"
-                    maxLength={20}
-                    className="w-full min-h-[40px] pl-8 pr-9 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-600"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowNewPasscode((prev) => !prev)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200 cursor-pointer"
-                    aria-label={showNewPasscode ? 'Hide passcode' : 'Show passcode'}
-                  >
-                    {showNewPasscode ? (
-                      <EyeOff className="w-3.5 h-3.5" />
-                    ) : (
-                      <Eye className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={savingPasscode || newPasscode.trim().length < 4}
-                  className="min-h-[40px] px-3.5 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-xs font-semibold shrink-0 cursor-pointer"
-                >
-                  {savingPasscode ? 'Saving...' : 'Save'}
-                </button>
+                      <div className="flex items-center gap-1.5">
+                        <div className="relative flex-1">
+                          <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={draft}
+                            onChange={(e) =>
+                              setPinDrafts((prev) => ({
+                                ...prev,
+                                [app.id]: e.target.value.replace(/\D/g, '').slice(0, 6),
+                              }))
+                            }
+                            placeholder="New 6-digit PIN"
+                            maxLength={6}
+                            className="w-full min-h-[38px] pl-8 pr-2 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs font-medium tracking-widest text-slate-900 dark:text-slate-100 placeholder:tracking-normal placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-600"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPinDrafts((prev) => ({
+                              ...prev,
+                              [app.id]: generateRandomSixDigitPin(),
+                            }))
+                          }
+                          title="Generate random 6-digit passcode"
+                          className="min-w-[38px] min-h-[38px] rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-slate-500 dark:text-slate-300 hover:text-violet-400 flex items-center justify-center cursor-pointer"
+                          aria-label={`Generate PIN for ${app.name}`}
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isSavingThis || draft.length !== 6}
+                          onClick={() => handleSaveAppPasscode(app)}
+                          className="min-h-[38px] px-3 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                        >
+                          {isSavingThis ? 'Saving...' : 'Save'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-
-              {hasCustomPasscode && (
-                <button
-                  type="button"
-                  disabled={savingPasscode}
-                  onClick={handleResetDefaultPasscode}
-                  className="text-[11px] font-medium text-slate-400 hover:text-slate-200 cursor-pointer"
-                >
-                  Reset to default ({DEFAULT_PAID_PASSCODE})
-                </button>
-              )}
-            </form>
+            )}
           </div>
 
           <div className="space-y-2.5">

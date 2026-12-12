@@ -6,6 +6,7 @@ const KEYS = {
   PROFILE: 'mexi_profile_v2',
   VISIBILITY: 'mexi_hub_visibility_v1',
   OWNER_PIN_HINT: 'mexi_owner_pin_hint_v1',
+  OWNER_APP_PINS: 'mexi_owner_app_pins_v1',
 };
 
 export const WEBSITE_ACCENT_PALETTE = [
@@ -20,7 +21,7 @@ export const WEBSITE_ACCENT_PALETTE = [
 
 export const STARTER_WEBSITES: SavedWebsite[] = [];
 
-export const DEFAULT_PAID_PASSCODE = '1234';
+export const DEFAULT_PAID_PASSCODE = '123456';
 
 export const DEFAULT_HUB_VISIBILITY: HubVisibilitySettings = {
   hideAllApps: false,
@@ -140,6 +141,15 @@ export function hashPaidPasscode(rawPasscode: string): string {
   return H.map((val) => val.toString(16).padStart(8, '0')).join('');
 }
 
+export function generateRandomSixDigitPin(): string {
+  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+    const arr = new Uint32Array(1);
+    window.crypto.getRandomValues(arr);
+    return String(100000 + (arr[0] % 900000));
+  }
+  return String(Math.floor(100000 + Math.random() * 900000));
+}
+
 export function verifyPaidPasscode(entered: string, storedHash?: string): boolean {
   const clean = entered.trim();
   if (!clean) return false;
@@ -148,6 +158,38 @@ export function verifyPaidPasscode(entered: string, storedHash?: string): boolea
       ? storedHash.toLowerCase()
       : hashPaidPasscode(DEFAULT_PAID_PASSCODE);
   return hashPaidPasscode(clean) === targetHash;
+}
+
+export function loadOwnerAppPins(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(KEYS.OWNER_APP_PINS);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'string' && v.trim()) {
+        clean[k] = v.trim();
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export function saveOwnerAppPinHint(appId: string, pin: string): Record<string, string> {
+  const current = loadOwnerAppPins();
+  if (pin.trim()) {
+    current[appId] = pin.trim();
+  } else {
+    delete current[appId];
+  }
+  try {
+    localStorage.setItem(KEYS.OWNER_APP_PINS, JSON.stringify(current));
+  } catch {
+    // Ignore storage errors
+  }
+  return current;
 }
 
 export function loadOwnerPinHint(): string {

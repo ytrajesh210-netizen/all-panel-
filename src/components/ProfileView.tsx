@@ -2,16 +2,15 @@ import React, { useEffect, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   BadgeCheck,
-  Bookmark,
   Check,
   Compass,
   Globe,
-  Grid2x2,
   LogOut,
   Palette,
   Rocket,
   SlidersHorizontal,
   Terminal,
+  X,
   Zap,
 } from 'lucide-react';
 import { AvatarBadgeId, SavedWebsite, ThemeMode, UserProfile } from '../types';
@@ -26,8 +25,6 @@ interface ProfileViewProps {
   onUpdateProfile: (next: UserProfile) => void;
   onSelectAppTab?: () => void;
 }
-
-type ProfileSubTab = 'apps' | 'saved' | 'settings';
 
 const AVATAR_BADGES: Array<{
   id: AvatarBadgeId;
@@ -57,9 +54,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   isOwner,
   onSignOut,
   onUpdateProfile,
-  onSelectAppTab,
 }) => {
-  const [subTab, setSubTab] = useState<ProfileSubTab>('apps');
+  const [editingProfile, setEditingProfile] = useState(false);
   const [nameInput, setNameInput] = useState(profile.name);
   const [bioInput, setBioInput] = useState(profile.bio);
   const [savedToast, setSavedToast] = useState(false);
@@ -90,7 +86,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       bio: bioInput.trim(),
     });
     setSavedToast(true);
-    window.setTimeout(() => setSavedToast(false), 2000);
+    window.setTimeout(() => {
+      setSavedToast(false);
+      setEditingProfile(false);
+    }, 800);
   };
 
   const handleSignOut = async () => {
@@ -108,7 +107,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         Profile
       </h2>
 
-      {/* Centered Hero Avatar + Handle + Role Pill */}
+      {/* Centered Hero Avatar + Handle */}
       <div className="flex flex-col items-center text-center pt-1">
         <div
           className="w-[88px] h-[88px] rounded-full flex items-center justify-center border-2 border-[#38BDF8] shadow-md"
@@ -166,209 +165,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
         <button
           type="button"
-          onClick={() => setSubTab(subTab === 'settings' ? 'apps' : 'settings')}
-          className="px-4 py-2 rounded-xl bg-[#5458F7] hover:bg-[#494DE8] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+          onClick={() => setEditingProfile(true)}
+          className="min-h-[40px] px-4 py-2 rounded-xl bg-[#5458F7] hover:bg-[#494DE8] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
         >
           <SlidersHorizontal className="w-3.5 h-3.5" />
-          {subTab === 'settings' ? 'View Apps' : 'Edit Profile'}
+          Edit Profile
         </button>
       </div>
 
-      {/* 3-Tab Underline Switcher */}
-      <div className="grid grid-cols-3 border-b border-slate-200 dark:border-[#1E2638]">
-        <button
-          type="button"
-          onClick={() => setSubTab('apps')}
-          className={`py-3 flex items-center justify-center gap-1.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
-            subTab === 'apps'
-              ? 'border-[#38BDF8] text-slate-900 dark:text-white'
-              : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-300'
-          }`}
-        >
-          <Grid2x2 className={`w-4 h-4 ${subTab === 'apps' ? 'text-[#38BDF8]' : ''}`} />
-          <span>Apps (0)</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setSubTab('saved')}
-          className={`py-3 flex items-center justify-center gap-1.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
-            subTab === 'saved'
-              ? 'border-[#38BDF8] text-slate-900 dark:text-white'
-              : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-300'
-          }`}
-        >
-          <Bookmark className={`w-4 h-4 ${subTab === 'saved' ? 'text-[#38BDF8]' : ''}`} />
-          <span>Saved (0)</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setSubTab('settings')}
-          className={`py-3 flex items-center justify-center gap-1.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
-            subTab === 'settings'
-              ? 'border-[#38BDF8] text-slate-900 dark:text-white'
-              : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-300'
-          }`}
-        >
-          <SlidersHorizontal
-            className={`w-4 h-4 ${subTab === 'settings' ? 'text-[#38BDF8]' : ''}`}
-          />
-          <span>Settings</span>
-        </button>
-      </div>
-
-      {/* Tab Content */}
-      {subTab === 'apps' && (
-        <div className="space-y-2.5 pt-1">
-          <div className="py-10 flex flex-col items-center text-center">
-            <div className="w-12 h-12 rounded-full bg-slate-200 dark:bg-[#161B26] flex items-center justify-center text-slate-400">
-              <Grid2x2 className="w-5 h-5" />
-            </div>
-            <div className="mt-3 text-sm font-bold text-slate-900 dark:text-white">
-              No Apps Listed Here
-            </div>
-            <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-[260px]">
-              Open the Apps tab anytime to browse and launch your apps.
-            </div>
-            {onSelectAppTab && (
-              <button
-                type="button"
-                onClick={onSelectAppTab}
-                className="mt-3 px-3.5 py-1.5 rounded-xl bg-white dark:bg-[#141923] border border-slate-200 dark:border-[#242C3D] text-xs font-semibold text-[#38BDF8] cursor-pointer"
-              >
-                Go to Apps
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {subTab === 'saved' && (
-        <div className="space-y-2.5 pt-1">
-          <div className="py-10 flex flex-col items-center text-center">
-            <div className="w-12 h-12 rounded-full bg-slate-200 dark:bg-[#161B26] flex items-center justify-center text-slate-400">
-              <Bookmark className="w-5 h-5" />
-            </div>
-            <div className="mt-3 text-sm font-bold text-slate-900 dark:text-white">
-              No Personal Bookmarks Yet
-            </div>
-            <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-[260px]">
-              Your personal profile bookmarks will appear here.
-            </div>
-          </div>
-        </div>
-      )}
-
-      {subTab === 'settings' && (
-        <div className="space-y-4 pt-1">
-          <div className="rounded-2xl bg-white dark:bg-[#111622] border border-slate-200/80 dark:border-[#1E2638] p-4 space-y-3">
-            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-              Appearance
-            </div>
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0A0C10]">
-              {THEME_MODES.map((mode) => {
-                const active = profile.themeMode === mode.value;
-                return (
-                  <button
-                    key={mode.value}
-                    type="button"
-                    onClick={() => onUpdateProfile({ ...profile, themeMode: mode.value })}
-                    className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-white dark:bg-[#1B202B] text-slate-900 dark:text-slate-100 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                    }`}
-                  >
-                    {mode.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <form
-            onSubmit={handleSaveDetails}
-            className="rounded-2xl bg-white dark:bg-[#111622] border border-slate-200/80 dark:border-[#1E2638] p-4 space-y-3"
-          >
-            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-              Avatar Badge ({activeBadge.label})
-            </div>
-            <div className="grid grid-cols-6 gap-2">
-              {AVATAR_BADGES.map((badge) => {
-                const IconComp = badge.Icon;
-                const selected = profile.avatarBadge === badge.id;
-                return (
-                  <button
-                    key={badge.id}
-                    type="button"
-                    onClick={() => onUpdateProfile({ ...profile, avatarBadge: badge.id })}
-                    title={badge.label}
-                    aria-label={badge.label}
-                    className={`h-11 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
-                      selected
-                        ? 'ring-2'
-                        : 'bg-slate-100 dark:bg-[#0A0C10] text-slate-500 dark:text-slate-400'
-                    }`}
-                    style={
-                      selected
-                        ? {
-                            backgroundColor: `${badge.color}22`,
-                            color: badge.color,
-                            boxShadow: `inset 0 0 0 2px ${badge.color}`,
-                          }
-                        : undefined
-                    }
-                  >
-                    <IconComp className="w-4 h-4" />
-                  </button>
-                );
-              })}
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
-                Display Name
-              </label>
-              <input
-                type="text"
-                value={nameInput}
-                onChange={(e) => setNameInput(e.target.value)}
-                className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#242B3D] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
-                Bio
-              </label>
-              <textarea
-                rows={2}
-                value={bioInput}
-                onChange={(e) => setBioInput(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#242B3D] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
-              />
-            </div>
-
-            <button
-              type="submit"
-              className="w-full min-h-[42px] rounded-xl bg-[#5458F7] hover:bg-[#494DE8] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-            >
-              {savedToast ? (
-                <>
-                  <Check className="w-4 h-4" />
-                  Saved
-                </>
-              ) : (
-                'Save Profile'
-              )}
-            </button>
-          </form>
-        </div>
-      )}
-
-      {/* Prominent Bottom Sign Out Button */}
-      <div className="pt-2">
+      {/* Prominent Sign Out Button */}
+      <div className="pt-1">
         <button
           type="button"
           disabled={signingOut}
@@ -379,6 +185,133 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           {signingOut ? 'Signing Out...' : 'Sign Out'}
         </button>
       </div>
+
+      {/* Edit Profile Modal Sheet */}
+      {editingProfile && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+          style={{
+            paddingTop: 'env(safe-area-inset-top)',
+            paddingBottom: 'env(safe-area-inset-bottom)',
+          }}
+        >
+          <div className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#111622] border border-slate-200 dark:border-[#1E2638] p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">Edit Profile</h3>
+              <button
+                type="button"
+                onClick={() => setEditingProfile(false)}
+                className="min-w-[38px] min-h-[38px] rounded-xl flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Close Edit Profile"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveDetails} className="space-y-3.5">
+              <div>
+                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 mb-2">
+                  Appearance
+                </div>
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0A0C10]">
+                  {THEME_MODES.map((mode) => {
+                    const active = profile.themeMode === mode.value;
+                    return (
+                      <button
+                        key={mode.value}
+                        type="button"
+                        onClick={() => onUpdateProfile({ ...profile, themeMode: mode.value })}
+                        className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-white dark:bg-[#1B202B] text-slate-900 dark:text-slate-100 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        {mode.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 mb-2">
+                  Avatar Badge · {activeBadge.label}
+                </div>
+                <div className="grid grid-cols-6 gap-2">
+                  {AVATAR_BADGES.map((badge) => {
+                    const IconComp = badge.Icon;
+                    const selected = profile.avatarBadge === badge.id;
+                    return (
+                      <button
+                        key={badge.id}
+                        type="button"
+                        onClick={() => onUpdateProfile({ ...profile, avatarBadge: badge.id })}
+                        title={badge.label}
+                        aria-label={badge.label}
+                        className={`h-11 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+                          selected
+                            ? 'ring-2'
+                            : 'bg-slate-100 dark:bg-[#0A0C10] text-slate-500 dark:text-slate-400'
+                        }`}
+                        style={
+                          selected
+                            ? {
+                                backgroundColor: `${badge.color}22`,
+                                color: badge.color,
+                                boxShadow: `inset 0 0 0 2px ${badge.color}`,
+                              }
+                            : undefined
+                        }
+                      >
+                        <IconComp className="w-4 h-4" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Display Name
+                </label>
+                <input
+                  type="text"
+                  value={nameInput}
+                  onChange={(e) => setNameInput(e.target.value)}
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#242B3D] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Bio
+                </label>
+                <textarea
+                  rows={2}
+                  value={bioInput}
+                  onChange={(e) => setBioInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#242B3D] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="w-full min-h-[44px] rounded-xl bg-[#5458F7] hover:bg-[#494DE8] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                {savedToast ? (
+                  <>
+                    <Check className="w-4 h-4" />
+                    Saved
+                  </>
+                ) : (
+                  'Save Profile'
+                )}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

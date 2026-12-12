@@ -1,22 +1,34 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
   Check,
   ChevronLeft,
   Copy,
+  Delete,
   ExternalLink,
-  Eye,
-  EyeOff,
+  KeyRound,
   Lock,
   Plus,
+  RefreshCw,
   Search,
+  Shield,
   ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
-import { createHubAppInCloud, updateHubAppInCloud } from '../services/hubAppsFirestore';
+import {
+  createHubAppInCloud,
+  deleteAppPasscodeFromCloud,
+  updateHubAppInCloud,
+} from '../services/hubAppsFirestore';
 import { AppTier, HubVisibilitySettings, SavedWebsite } from '../types';
 import {
   extractDomainLabel,
+  generateRandomSixDigitPin,
+  hashPaidPasscode,
+  loadOwnerAppPins,
+  saveOwnerAppPinHint,
   verifyPaidPasscode,
   WEBSITE_ACCENT_PALETTE,
 } from '../utils/storage';
@@ -45,8 +57,10 @@ service cloud.firestore {
 interface AppHubViewProps {
   websites: SavedWebsite[];
   cloudApps: SavedWebsite[];
+  appPinHashes: Record<string, string>;
   visibility: HubVisibilitySettings;
   onChangeVisibility: (next: HubVisibilitySettings) => Promise<void>;
+  onSaveAppPasscode: (appId: string, pinHash: string) => Promise<void>;
   isOwner: boolean;
   ownerEmail: string;
   onAddWebsite: (name: string, url: string, tier: AppTier) => void;
@@ -57,8 +71,10 @@ interface AppHubViewProps {
 export const AppHubView: React.FC<AppHubViewProps> = ({
   websites,
   cloudApps,
+  appPinHashes,
   visibility,
   onChangeVisibility,
+  onSaveAppPasscode,
   isOwner,
   ownerEmail,
   onRemoveWebsite,
@@ -69,7 +85,8 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [siteName, setSiteName] = useState('');
   const [siteUrl, setSiteUrl] = useState('');
-  const [siteTier, setSiteTier] = useState<AppTier>('free');
+  const [siteTier, setSiteTier] = useState<AppTier>('paid');
+  const [appPasscode, setAppPasscode] = useState('');
   const [accentColor, setAccentColor] = useState<string>(WEBSITE_ACCENT_PALETTE[1]);
   const [submitting, setSubmitting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -79,7 +96,6 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   const [unlockTargetSite, setUnlockTargetSite] = useState<SavedWebsite | null>(null);
   const [unlockPin, setUnlockPin] = useState('');
   const [unlockError, setUnlockError] = useState<string | null>(null);
-  const [showUnlockPin, setShowUnlockPin] = useState(false);
   const [webLoading, setWebLoading] = useState(false);
   const [edgeSwipePull, setEdgeSwipePull] = useState(0);
   const pushedHistoryRef = useRef(false);
@@ -137,26 +153,33 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     };
   }, [activeWebSite, closeWebView]);
 
-  const resetPublishForm = (defaultTier: AppTier = 'free') => {
+  const resetPublishForm = (defaultTier: AppTier = 'paid') => {
     setEditingId(null);
     setSiteName('');
     setSiteUrl('');
     setSiteTier(defaultTier);
+    setAppPasscode(defaultTier === 'paid' ? generateRandomSixDigitPin() : '');
     setAccentColor(WEBSITE_ACCENT_PALETTE[1]);
     setUrlError(null);
     setStatusMessage(null);
   };
 
-  const openAddModal = (defaultTier: AppTier = 'free') => {
+  const openAddModal = (defaultTier: AppTier = 'paid') => {
     resetPublishForm(defaultTier);
     setShowAddDialog(true);
   };
 
   const openEditModal = (app: SavedWebsite) => {
+    const savedHints = loadOwnerAppPins();
     setEditingId(app.id);
     setSiteName(app.name);
     setSiteUrl(app.url);
     setSiteTier(app.tier);
+    setAppPasscode(
+      app.tier === 'paid'
+        ? savedHints[app.id] || (appPinHashes[app.id] ? '' : generateRandomSixDigitPin())
+        : ''
+    );
     setAccentColor(app.accentColor || WEBSITE_ACCENT_PALETTE[1]);
     setUrlError(null);
     setStatusMessage(null);
@@ -164,7 +187,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     setShowAddDialog(true);
   };
 
-  const launchSiteDirect = (site: SavedWebsite) => {
+  const launchSiteDirect = useCallback((site: SavedWebsite) => {
     setMenuOpenId(null);
     if (window.MexiNative?.openWebsite) {
       window.MexiNative.openWebsite(site.name, site.url);
@@ -176,34 +199,78 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
       pushedHistoryRef.current = true;
     }
     setActiveWebSite(site);
-  };
+  }, []);
+
+  const closeUnlockScreen = useCallback(() => {
+    setUnlockTargetSite(null);
+    setUnlockPin('');
+    setUnlockError(null);
+  }, []);
 
   const handleOpenSite = (site: SavedWebsite) => {
     setMenuOpenId(null);
-    if (site.tier === 'paid') {
+    if (site.tier === 'paid' || Boolean(appPinHashes[site.id])) {
       setUnlockTargetSite(site);
       setUnlockPin('');
       setUnlockError(null);
-      setShowUnlockPin(false);
       return;
     }
     launchSiteDirect(site);
   };
 
-  const handleUnlockPaidApp = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!unlockTargetSite) return;
-    if (!verifyPaidPasscode(unlockPin, visibility.paidPasscodeHash)) {
-      setUnlockError('Incorrect passcode. Please try again.');
-      return;
-    }
-    const siteToOpen = unlockTargetSite;
-    setUnlockTargetSite(null);
-    setUnlockPin('');
+  const handleDigitInput = useCallback(
+    (digit: string) => {
+      if (!unlockTargetSite || unlockPin.length >= 6) return;
+      const nextPin = `${unlockPin}${digit}`;
+      setUnlockPin(nextPin);
+      setUnlockError(null);
+
+      if (nextPin.length === 6) {
+        const expectedHash = appPinHashes[unlockTargetSite.id] || visibility.paidPasscodeHash;
+        if (verifyPaidPasscode(nextPin, expectedHash)) {
+          const siteToOpen = unlockTargetSite;
+          closeUnlockScreen();
+          launchSiteDirect(siteToOpen);
+        } else {
+          setUnlockError(`Incorrect passcode for ${unlockTargetSite.name}.`);
+          window.setTimeout(() => {
+            setUnlockPin('');
+          }, 350);
+        }
+      }
+    },
+    [
+      appPinHashes,
+      closeUnlockScreen,
+      launchSiteDirect,
+      unlockPin,
+      unlockTargetSite,
+      visibility.paidPasscodeHash,
+    ]
+  );
+
+  const handleBackspaceDigit = useCallback(() => {
     setUnlockError(null);
-    setShowUnlockPin(false);
-    launchSiteDirect(siteToOpen);
-  };
+    setUnlockPin((prev) => prev.slice(0, -1));
+  }, []);
+
+  useEffect(() => {
+    if (!unlockTargetSite) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (/^\d$/.test(e.key)) {
+        e.preventDefault();
+        handleDigitInput(e.key);
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        handleBackspaceDigit();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeUnlockScreen();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [closeUnlockScreen, handleBackspaceDigit, handleDigitInput, unlockTargetSite]);
 
   const handlePublishWebsite = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -212,6 +279,22 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
       setUrlError('Enter a valid website address (e.g. tradingview.com)');
       return;
     }
+
+    const rawPin = appPasscode.trim();
+    const existingPinExists = editingId ? Boolean(appPinHashes[editingId]) : false;
+    if (siteTier === 'paid' && rawPin.length > 0 && !/^\d{6}$/.test(rawPin)) {
+      setUrlError('Enter a 6-digit passcode (0-9) or leave blank to auto-generate.');
+      return;
+    }
+
+    const effectivePin =
+      siteTier === 'paid'
+        ? /^\d{6}$/.test(rawPin)
+          ? rawPin
+          : !editingId || !existingPinExists
+            ? generateRandomSixDigitPin()
+            : ''
+        : '';
 
     const cleanName = siteName.trim() || extractDomainLabel(cleanUrl);
     setSubmitting(true);
@@ -228,16 +311,27 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
           tier: siteTier,
           isStarter: existing?.isStarter ?? false,
         });
+        if (siteTier === 'paid' && /^\d{6}$/.test(effectivePin)) {
+          await onSaveAppPasscode(editingId, hashPaidPasscode(effectivePin));
+          saveOwnerAppPinHint(editingId, effectivePin);
+        } else if (siteTier === 'free' && existingPinExists) {
+          await deleteAppPasscodeFromCloud(editingId);
+          saveOwnerAppPinHint(editingId, '');
+        }
         setShowAddDialog(false);
         resetPublishForm();
       } else {
-        await createHubAppInCloud({
+        const created = await createHubAppInCloud({
           name: cleanName,
           url: cleanUrl,
           accentColor,
           tier: siteTier,
           isStarter: false,
         });
+        if (siteTier === 'paid' && /^\d{6}$/.test(effectivePin)) {
+          await onSaveAppPasscode(created.id, hashPaidPasscode(effectivePin));
+          saveOwnerAppPinHint(created.id, effectivePin);
+        }
         setShowAddDialog(false);
         resetPublishForm();
       }
@@ -370,7 +464,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
           <div className="absolute right-3 flex items-center gap-1">
             <button
               type="button"
-              onClick={() => openAddModal('free')}
+              onClick={() => openAddModal('paid')}
               className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               aria-label="Add Website for All Users"
               title="Add Website for All Users"
@@ -581,7 +675,16 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
                   <button
                     key={tier}
                     type="button"
-                    onClick={() => setSiteTier(tier)}
+                    onClick={() => {
+                      setSiteTier(tier);
+                      setUrlError(null);
+                      if (tier === 'paid' && !appPasscode.trim()) {
+                        const existingHasPin = editingId ? Boolean(appPinHashes[editingId]) : false;
+                        if (!existingHasPin) {
+                          setAppPasscode(generateRandomSixDigitPin());
+                        }
+                      }
+                    }}
                     className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                       siteTier === tier
                         ? 'bg-white dark:bg-[#1B202B] text-slate-900 dark:text-white shadow-xs'
@@ -594,9 +697,46 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
               </div>
 
               {siteTier === 'paid' && (
-                <div className="rounded-xl bg-violet-500/10 border border-violet-500/30 px-3 py-2 flex items-center gap-2 text-[11px] text-violet-300">
-                  <Lock className="w-3.5 h-3.5 shrink-0" />
-                  <span>Protected by Paid Apps Passcode before opening.</span>
+                <div className="rounded-xl bg-violet-500/10 border border-violet-500/30 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-violet-300 inline-flex items-center gap-1.5">
+                      <Lock className="w-3.5 h-3.5" />
+                      App 6-Digit Passcode
+                    </span>
+                    <span className="text-[10px] text-violet-300/80">
+                      Auto-assigned • 1 app only
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <div className="relative flex-1">
+                      <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={appPasscode}
+                        onChange={(e) => {
+                          setAppPasscode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                          setUrlError(null);
+                        }}
+                        placeholder={
+                          editingId && appPinHashes[editingId]
+                            ? 'Leave blank to keep PIN'
+                            : '6-digit PIN'
+                        }
+                        maxLength={6}
+                        className="w-full min-h-[38px] pl-8 pr-3 rounded-xl bg-white dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] text-xs font-semibold tracking-widest text-slate-900 dark:text-slate-100 placeholder:tracking-normal placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-600"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAppPasscode(generateRandomSixDigitPin())}
+                      title="Generate random 6-digit passcode"
+                      className="min-h-[38px] px-2.5 rounded-xl bg-white dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-violet-400 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      New
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -670,90 +810,126 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
 
       {unlockTargetSite && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
-          style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}
+          className="fixed inset-0 z-50 bg-gradient-to-b from-[#070B16] via-[#050811] to-[#020307] text-white flex flex-col justify-between px-6 py-4 select-none"
+          style={{
+            paddingTop: 'max(16px, env(safe-area-inset-top))',
+            paddingBottom: 'max(20px, env(safe-area-inset-bottom))',
+          }}
         >
-          <div className="w-full max-w-sm rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] p-5 shadow-2xl space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-11 h-11 rounded-2xl bg-violet-600/15 text-violet-400 flex items-center justify-center shrink-0">
-                  <Lock className="w-5 h-5" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 truncate">
-                    {unlockTargetSite.name}
-                  </h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Enter passcode to open Paid app
-                  </p>
-                </div>
-              </div>
+          {/* Top Bar: Subtle Back Button */}
+          <div className="flex items-center justify-between shrink-0">
+            <button
+              type="button"
+              onClick={closeUnlockScreen}
+              className="min-w-[44px] min-h-[44px] -ml-2 rounded-full flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
+              aria-label="Back to Apps Hub"
+            >
+              <ChevronLeft className="w-6 h-6" />
+            </button>
+            <div className="w-10" />
+          </div>
+
+          {/* Header Badge + Prompt + 6 Dots */}
+          <div className="flex flex-col items-center text-center">
+            <div className="w-14 h-14 rounded-2xl bg-white text-[#0A0C10] shadow-lg flex items-center justify-center text-2xl font-extrabold">
+              {unlockTargetSite.name.trim().charAt(0).toUpperCase() || 'M'}
+            </div>
+
+            <h3 className="mt-6 text-[22px] font-bold tracking-tight text-white">
+              Enter access passcode
+            </h3>
+            <p className="mt-2 text-xs text-slate-400 leading-relaxed max-w-[270px]">
+              Please enter the 6-digit access code provided by your administrator to activate your
+              session.
+            </p>
+
+            {/* 6 Circular PIN Dots */}
+            <div className="mt-7 flex items-center justify-center gap-4">
+              {[0, 1, 2, 3, 4, 5].map((index) => {
+                const filled = index < unlockPin.length;
+                return (
+                  <span
+                    key={index}
+                    className={`w-3.5 h-3.5 rounded-full transition-all duration-150 ${
+                      unlockError
+                        ? 'border-2 border-red-500 bg-red-500/25'
+                        : filled
+                          ? 'border-2 border-white bg-white scale-110'
+                          : 'border-2 border-slate-600/80 bg-transparent'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+
+            <div className="h-5 mt-3 flex items-center justify-center">
+              {unlockError && (
+                <span className="text-xs font-medium text-red-400">{unlockError}</span>
+              )}
+            </div>
+          </div>
+
+          {/* Numeric Keypad */}
+          <div className="w-full max-w-[290px] mx-auto my-2">
+            <div className="grid grid-cols-3 gap-x-6 gap-y-3.5">
+              {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
+                <button
+                  key={digit}
+                  type="button"
+                  onClick={() => handleDigitInput(digit)}
+                  className="h-14 rounded-full text-2xl font-medium text-white hover:bg-white/5 active:bg-white/15 active:scale-95 transition-all flex items-center justify-center tabular-nums cursor-pointer"
+                >
+                  {digit}
+                </button>
+              ))}
+
+              <div aria-hidden="true" />
+
+              <button
+                type="button"
+                onClick={() => handleDigitInput('0')}
+                className="h-14 rounded-full text-2xl font-medium text-white hover:bg-white/5 active:bg-white/15 active:scale-95 transition-all flex items-center justify-center tabular-nums cursor-pointer"
+              >
+                0
+              </button>
+
+              <button
+                type="button"
+                onClick={handleBackspaceDigit}
+                disabled={unlockPin.length === 0}
+                className="h-14 rounded-full text-slate-300 hover:text-white hover:bg-white/5 active:bg-white/15 active:scale-95 disabled:opacity-40 transition-all flex items-center justify-center cursor-pointer disabled:cursor-default"
+                aria-label="Delete digit"
+              >
+                <Delete className="w-6 h-6" />
+              </button>
+            </div>
+          </div>
+
+          {/* Bottom Divider + Console / Back Link */}
+          <div className="w-full max-w-[300px] mx-auto pt-3 border-t border-white/10 flex items-center justify-center shrink-0">
+            {isOwner ? (
               <button
                 type="button"
                 onClick={() => {
-                  setUnlockTargetSite(null);
-                  setUnlockPin('');
-                  setUnlockError(null);
+                  closeUnlockScreen();
+                  setShowAdminPanel(true);
                 }}
-                className="min-w-[38px] min-h-[38px] rounded-xl flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                aria-label="Close passcode modal"
+                className="min-h-[40px] px-3 inline-flex items-center gap-2 text-xs font-medium text-slate-400 hover:text-white transition-colors cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <Shield className="w-4 h-4 text-[#38BDF8]" />
+                <span>Administrator Console</span>
+                <ArrowRight className="w-3.5 h-3.5" />
               </button>
-            </div>
-
-            <form onSubmit={handleUnlockPaidApp} className="space-y-3">
-              <div className="relative">
-                <input
-                  type={showUnlockPin ? 'text' : 'password'}
-                  inputMode="numeric"
-                  autoFocus
-                  value={unlockPin}
-                  onChange={(e) => {
-                    setUnlockPin(e.target.value);
-                    setUnlockError(null);
-                  }}
-                  placeholder="Enter passcode"
-                  maxLength={20}
-                  className="w-full min-h-[48px] px-11 rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] text-center text-lg font-bold tracking-[0.25em] text-slate-900 dark:text-slate-100 placeholder:text-sm placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-600"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowUnlockPin((prev) => !prev)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-200 cursor-pointer"
-                  aria-label={showUnlockPin ? 'Hide passcode' : 'Show passcode'}
-                >
-                  {showUnlockPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-
-              {unlockError && (
-                <div className="rounded-xl bg-red-500/10 border border-red-500/30 px-3 py-2 text-xs text-red-400 text-center">
-                  {unlockError}
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUnlockTargetSite(null);
-                    setUnlockPin('');
-                    setUnlockError(null);
-                  }}
-                  className="min-h-[44px] rounded-xl bg-slate-100 dark:bg-[#1B202B] text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={!unlockPin.trim()}
-                  className="min-h-[44px] rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-xs font-semibold text-white cursor-pointer"
-                >
-                  Unlock &amp; Open
-                </button>
-              </div>
-            </form>
+            ) : (
+              <button
+                type="button"
+                onClick={closeUnlockScreen}
+                className="min-h-[40px] px-3 inline-flex items-center gap-2 text-xs font-medium text-slate-400 hover:text-white transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back to Apps Hub</span>
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -840,8 +1016,10 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
         <AdminPanelModal
           ownerEmail={ownerEmail}
           cloudApps={cloudApps}
+          appPinHashes={appPinHashes}
           visibility={visibility}
           onChangeVisibility={onChangeVisibility}
+          onSaveAppPasscode={onSaveAppPasscode}
           onEditApp={openEditModal}
           onClose={() => setShowAdminPanel(false)}
         />

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { Code2, Grid2x2, Home, LayoutGrid, MessageSquareMore, UserRound, X } from 'lucide-react';
 import { AppHubView } from './components/AppHubView';
@@ -15,9 +15,15 @@ import {
   signOutAccount,
   testFirestoreConnection,
 } from './firebase';
-import { saveHubVisibilityInCloud, subscribeToHubApps } from './services/hubAppsFirestore';
+import {
+  saveAppPasscodeInCloud,
+  saveHubVisibilityInCloud,
+  subscribeToHubApps,
+} from './services/hubAppsFirestore';
 import { AppTier, HubVisibilitySettings, SavedWebsite, TabKey, UserProfile } from './types';
 import {
+  generateRandomSixDigitPin,
+  hashPaidPasscode,
   loadHighScore,
   loadHubVisibility,
   loadProfile,
@@ -25,6 +31,7 @@ import {
   normalizeWebsiteUrl,
   saveHighScore,
   saveHubVisibility,
+  saveOwnerAppPinHint,
   saveProfile,
   saveWebsites,
   STARTER_WEBSITES,
@@ -47,6 +54,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('app_hub');
   const [localWebsites, setLocalWebsites] = useState<SavedWebsite[]>(() => loadWebsites());
   const [cloudApps, setCloudApps] = useState<SavedWebsite[]>([]);
+  const [appPinHashes, setAppPinHashes] = useState<Record<string, string>>({});
   const [hubVisibility, setHubVisibility] = useState<HubVisibilitySettings>(() =>
     loadHubVisibility()
   );
@@ -58,6 +66,7 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const isAndroidShell = typeof window !== 'undefined' && Boolean(window.MexiNative);
   const isOwner = isOwnerUser(currentUser);
+  const provisionedPinIdsRef = useRef<Set<string>>(new Set());
 
   const syncCatalogFromServer = useCallback(async () => {
     try {
@@ -111,8 +120,9 @@ export default function App() {
       }
     });
 
-    const unsubscribeApps = subscribeToHubApps((apps, visibility) => {
+    const unsubscribeApps = subscribeToHubApps((apps, visibility, nextPinHashes) => {
       setCloudApps(apps);
+      setAppPinHashes(nextPinHashes);
       setHubVisibility(visibility);
       saveHubVisibility(visibility);
       setHasCloudSnapshot(true);
@@ -123,6 +133,29 @@ export default function App() {
       unsubscribeApps();
     };
   }, [syncCatalogFromServer]);
+
+  useEffect(() => {
+    if (!hasCloudSnapshot || !isOwner) return;
+
+    const missingPinApps = cloudApps.filter(
+      (app) =>
+        app.tier === 'paid' &&
+        !appPinHashes[app.id] &&
+        !provisionedPinIdsRef.current.has(app.id)
+    );
+    if (missingPinApps.length === 0) return;
+
+    for (const app of missingPinApps) {
+      provisionedPinIdsRef.current.add(app.id);
+      const pin = generateRandomSixDigitPin();
+      const pinHash = hashPaidPasscode(pin);
+      saveOwnerAppPinHint(app.id, pin);
+      setAppPinHashes((prev) => ({ ...prev, [app.id]: pinHash }));
+      saveAppPasscodeInCloud(app.id, pinHash).catch(() => {
+        provisionedPinIdsRef.current.delete(app.id);
+      });
+    }
+  }, [appPinHashes, cloudApps, hasCloudSnapshot, isOwner]);
 
   const websites = useMemo(() => {
     if (!hasCloudSnapshot) {
@@ -256,6 +289,17 @@ export default function App() {
     }
   };
 
+  const handleSaveAppPasscode = async (appId: string, pinHash: string) => {
+    const previous = appPinHashes;
+    setAppPinHashes((prev) => ({ ...prev, [appId]: pinHash }));
+    try {
+      await saveAppPasscodeInCloud(appId, pinHash);
+    } catch (err) {
+      setAppPinHashes(previous);
+      throw err;
+    }
+  };
+
   if (!authReady) {
     return (
       <div className="w-full min-h-[var(--app-vh,100svh)] bg-[#0A0C10] flex items-center justify-center">
@@ -326,8 +370,10 @@ export default function App() {
                 <AppHubView
                   websites={visibleWebsites}
                   cloudApps={cloudApps}
+                  appPinHashes={appPinHashes}
                   visibility={hubVisibility}
                   onChangeVisibility={handleChangeVisibility}
+                  onSaveAppPasscode={handleSaveAppPasscode}
                   isOwner={isOwner}
                   ownerEmail={currentUser.email || ''}
                   onAddWebsite={handleAddWebsite}
