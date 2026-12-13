@@ -321,7 +321,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     [currentUserAccess, nowMs]
   );
 
-  const isAppUnlockedForUser = useCallback(
+  const isAppBadgeUnlockedForUser = useCallback(
     (site: SavedWebsite, timestamp: number = nowMs) => {
       if (!isAppProtected(site)) return true;
       if (isOwner && !currentUserAccess) return true;
@@ -336,7 +336,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
       if (!expectedHash || isAppPinRevoked(expectedHash)) return false;
       const claim = deviceLocks[getDeviceLockDocId(currentUsername, expectedHash)];
       if (claim && claim.deviceId !== myDeviceId) return false;
-      return unlockedApps[site.id] === expectedHash;
+      return true;
     },
     [
       appPinHashes,
@@ -347,6 +347,31 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
       isAppProtected,
       isOwner,
       myDeviceId,
+      nowMs,
+      visibility,
+    ]
+  );
+
+  const isAppUnlockedForUser = useCallback(
+    (site: SavedWebsite, timestamp: number = nowMs) => {
+      if (!isAppBadgeUnlockedForUser(site, timestamp)) return false;
+      if (!isAppProtected(site)) return true;
+      if (isOwner && !currentUserAccess) return true;
+      const expectedHash = resolveUserPasscodeHash(
+        site.id,
+        isOwner,
+        currentUserAccess,
+        appPinHashes,
+        visibility
+      );
+      return unlockedApps[site.id] === expectedHash;
+    },
+    [
+      appPinHashes,
+      currentUserAccess,
+      isAppBadgeUnlockedForUser,
+      isAppProtected,
+      isOwner,
       nowMs,
       unlockedApps,
       visibility,
@@ -792,7 +817,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     const readyNow = new Set<string>();
     for (const site of websites) {
       if (site.tier !== 'paid') continue;
-      if (isAppUnlockedForUser(site, nowMs) || (!isOwner && hasTimedAccessForApp(site, nowMs))) {
+      if (isAppBadgeUnlockedForUser(site, nowMs)) {
         readyNow.add(site.id);
       }
     }
@@ -815,7 +840,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
       }
     }
     prevReadyAppIdsRef.current = readyNow;
-  }, [hasCloudSnapshot, hasTimedAccessForApp, isAppUnlockedForUser, isOwner, nowMs, websites]);
+  }, [hasCloudSnapshot, isAppBadgeUnlockedForUser, nowMs, websites]);
 
   const renderTile = (site: SavedWebsite, keyPrefix: string = 'grid') => {
     const isFree = site.tier === 'free';
@@ -823,7 +848,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     const isMenuOpen = menuOpenId === `${keyPrefix}_${site.id}`;
     const pinned = isSitePinned(site.id);
     const protectedApp = isAppProtected(site);
-    const unlockedForUser = isAppUnlockedForUser(site);
+    const unlockedForUser = isAppBadgeUnlockedForUser(site);
     const justUnlockedTile = Boolean(recentlyUnlockedTileIds[site.id]);
 
     return (
