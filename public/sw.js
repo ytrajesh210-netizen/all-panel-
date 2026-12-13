@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mexi-live-v42';
+const CACHE_NAME = 'mexi-live-v43';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -40,12 +40,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // hub-apps.json: Network-First with fast 400ms cache fallback
+  // hub-apps.json: Network-First with fast 800ms cache fallback
   if (url.pathname.endsWith('/hub-apps.json')) {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
         const cached = await cache.match(req);
-        const networkPromise = fetch(req)
+        const networkPromise = fetch(req, { cache: 'no-store' })
           .then((res) => {
             if (res && res.ok) {
               cache.put(req, res.clone());
@@ -63,7 +63,7 @@ self.addEventListener('fetch', (event) => {
         }
 
         const timeoutPromise = new Promise((resolve) => {
-          setTimeout(() => resolve(null), 400);
+          setTimeout(() => resolve(null), 800);
         });
         const winner = await Promise.race([networkPromise, timeoutPromise]);
         return winner || cached;
@@ -72,29 +72,21 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // HTML / app shell: Network-First with fast 800ms cache fallback so updates apply immediately
+  // HTML / app shell: pure Network-First (only use cache when offline so HTML & asset hashes always match)
   event.respondWith(
     caches.open(CACHE_NAME).then(async (cache) => {
-      const cached = await cache.match(req);
-      const networkPromise = fetch(req)
-        .then((res) => {
-          if (res && res.ok) {
-            cache.put(req, res.clone());
-          }
-          return res;
-        })
-        .catch(() => null);
-
-      if (!cached) {
-        const net = await networkPromise;
-        return net || new Response('Offline', { status: 503 });
+      try {
+        const fresh = await fetch(req, { cache: 'no-store' });
+        if (fresh && fresh.ok) {
+          cache.put(req, fresh.clone());
+          return fresh;
+        }
+        const cached = await cache.match(req);
+        return cached || fresh;
+      } catch {
+        const cached = await cache.match(req);
+        return cached || new Response('Offline', { status: 503 });
       }
-
-      const timeoutPromise = new Promise((resolve) => {
-        setTimeout(() => resolve(null), 800);
-      });
-      const winner = await Promise.race([networkPromise, timeoutPromise]);
-      return winner || cached;
     })
   );
 });

@@ -16,6 +16,38 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      window.setTimeout(function () {
+        var root = document.getElementById('root');
+        if (!root || root.childElementCount > 0) return;
+        try {
+          if (sessionStorage.getItem('mexi_sw_recover_v1')) return;
+          sessionStorage.setItem('mexi_sw_recover_v1', '1');
+        } catch (e) {}
+        var reloadFresh = function () {
+          try {
+            window.location.replace(window.location.pathname + '?v=' + Date.now());
+          } catch (e) {
+            window.location.reload();
+          }
+        };
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.getRegistrations().then(function (regs) {
+            return Promise.all(regs.map(function (r) { return r.unregister(); }));
+          }).catch(function () {}).finally(function () {
+            if (window.caches) {
+              caches.keys().then(function (keys) {
+                return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+              }).catch(function () {}).finally(reloadFresh);
+            } else {
+              reloadFresh();
+            }
+          });
+        } else {
+          reloadFresh();
+        }
+      }, 4000);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
