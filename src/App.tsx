@@ -16,13 +16,13 @@ import {
   testFirestoreConnection,
 } from './firebase';
 import {
-  deleteAppPasscodeFromCloud,
-  saveAppPasscodeInCloud,
+  getDeviceLockDocId,
   saveHubVisibilityInCloud,
   subscribeToHubApps,
 } from './services/hubAppsFirestore';
 import {
   AppTier,
+  DeviceLockClaim,
   HubVisibilitySettings,
   SavedWebsite,
   TabKey,
@@ -30,8 +30,7 @@ import {
   UserProfile,
 } from './types';
 import {
-  generateRandomSixDigitPin,
-  hashPaidPasscode,
+  getMexiDeviceId,
   isAppPinRevoked,
   isLifetimeGrant,
   loadHighScore,
@@ -45,7 +44,6 @@ import {
   resolveUserPasscodeHash,
   saveHighScore,
   saveHubVisibility,
-  saveOwnerAppPinHint,
   saveProfile,
   saveWebsites,
   STARTER_WEBSITES,
@@ -70,6 +68,7 @@ export default function App() {
   const [cloudApps, setCloudApps] = useState<SavedWebsite[]>([]);
   const [appPinHashes, setAppPinHashes] = useState<Record<string, string>>({});
   const [userAccessGrants, setUserAccessGrants] = useState<Record<string, UserAccessGrant>>({});
+  const [deviceLocks, setDeviceLocks] = useState<Record<string, DeviceLockClaim>>({});
   const [hubVisibility, setHubVisibility] = useState<HubVisibilitySettings>(() =>
     loadHubVisibility()
   );
@@ -83,10 +82,11 @@ export default function App() {
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const isAndroidShell = typeof window !== 'undefined' && Boolean(window.MexiNative);
   const isOwner = isOwnerUser(currentUser);
-  const provisionedPinIdsRef = useRef<Set<string>>(new Set());
+  const myDeviceId = useMemo(() => getMexiDeviceId(), []);
   const wasTimedAccessActiveRef = useRef(false);
   const prevPinHashesRef = useRef<Record<string, string> | null>(null);
   const prevUserPinHashRef = useRef<string | null | undefined>(undefined);
+  const wasClaimedOnThisDeviceRef = useRef(false);
 
   const syncCatalogFromServer = useCallback(async () => {
     try {
@@ -141,10 +141,11 @@ export default function App() {
     });
 
     const unsubscribeApps = subscribeToHubApps(
-      (apps, visibility, nextPinHashes, nextAccessGrants) => {
+      (apps, visibility, nextPinHashes, nextAccessGrants, nextDeviceLocks) => {
         setCloudApps(apps);
         setAppPinHashes(nextPinHashes);
         setUserAccessGrants(nextAccessGrants);
+        setDeviceLocks(nextDeviceLocks);
         setHubVisibility(visibility);
         saveHubVisibility(visibility);
         setHasCloudSnapshot(true);
@@ -168,6 +169,7 @@ export default function App() {
       wasTimedAccessActiveRef.current = false;
       prevPinHashesRef.current = null;
       prevUserPinHashRef.current = undefined;
+      wasClaimedOnThisDeviceRef.current = false;
       return;
     }
     if (isOwner || !currentUserAccess || isLifetimeGrant(currentUserAccess)) return;
@@ -279,27 +281,41 @@ export default function App() {
   }, [appPinHashes, currentUser, currentUserAccess, hasCloudSnapshot, hubVisibility, isOwner]);
 
   useEffect(() => {
-    if (!hasCloudSnapshot || !isOwner) return;
-
-    const missingPinApps = cloudApps.filter(
-      (app) =>
-        app.tier === 'paid' &&
-        !appPinHashes[app.id] &&
-        !provisionedPinIdsRef.current.has(app.id)
-    );
-    if (missingPinApps.length === 0) return;
-
-    for (const app of missingPinApps) {
-      provisionedPinIdsRef.current.add(app.id);
-      const pin = generateRandomSixDigitPin();
-      const pinHash = hashPaidPasscode(pin);
-      saveOwnerAppPinHint(app.id, pin);
-      setAppPinHashes((prev) => ({ ...prev, [app.id]: pinHash }));
-      saveAppPasscodeInCloud(app.id, pinHash).catch(() => {
-        provisionedPinIdsRef.current.delete(app.id);
-      });
+    if (!currentUser || !hasCloudSnapshot) return;
+    if (!currentUserAccess?.pinHash || isAppPinRevoked(currentUserAccess.pinHash)) {
+      wasClaimedOnThisDeviceRef.current = false;
+      return;
     }
-  }, [appPinHashes, cloudApps, hasCloudSnapshot, isOwner]);
+    const lockId = getDeviceLockDocId(currentUsername, currentUserAccess.pinHash);
+    const claim = deviceLocks[lockId];
+    const claimedHere = Boolean(claim && claim.deviceId === myDeviceId);
+
+    if (claim && claim.deviceId !== myDeviceId) {
+      const unlockedMap = loadUnlockedPaidApps(currentUser.uid);
+      if (Object.keys(unlockedMap).length > 0) {
+        for (const appId of Object.keys(unlockedMap)) {
+          removeUnlockedPaidApp(currentUser.uid, appId);
+        }
+        window.MexiNative?.closeLiveShell?.();
+        setSessionNotice('This passcode is locked to another device. Returned to Apps Hub.');
+        setActiveTab('app_hub');
+      }
+      wasClaimedOnThisDeviceRef.current = false;
+      return;
+    }
+
+    if (wasClaimedOnThisDeviceRef.current && !claim) {
+      const unlockedMap = loadUnlockedPaidApps(currentUser.uid);
+      for (const appId of Object.keys(unlockedMap)) {
+        removeUnlockedPaidApp(currentUser.uid, appId);
+      }
+      window.MexiNative?.closeLiveShell?.();
+      setSessionNotice('Device lock reset by admin. Enter passcode again to unlock.');
+      setActiveTab('app_hub');
+    }
+
+    wasClaimedOnThisDeviceRef.current = claimedHere;
+  }, [currentUser, currentUserAccess?.pinHash, currentUsername, deviceLocks, hasCloudSnapshot, myDeviceId]);
 
   const websites = useMemo(() => {
     if (!hasCloudSnapshot) {
@@ -433,30 +449,6 @@ export default function App() {
     }
   };
 
-  const handleSaveAppPasscode = async (appId: string, pinHash: string) => {
-    const previous = appPinHashes;
-    setAppPinHashes((prev) => ({ ...prev, [appId]: pinHash }));
-    try {
-      await saveAppPasscodeInCloud(appId, pinHash);
-    } catch (err) {
-      setAppPinHashes(previous);
-      throw err;
-    }
-  };
-
-  const handleDeleteAppPasscode = async (appId: string) => {
-    const previous = appPinHashes;
-    const optimisticHash = `revoked_${Date.now()}`;
-    setAppPinHashes((prev) => ({ ...prev, [appId]: optimisticHash }));
-    try {
-      const revokedHash = await deleteAppPasscodeFromCloud(appId);
-      setAppPinHashes((prev) => ({ ...prev, [appId]: revokedHash }));
-    } catch (err) {
-      setAppPinHashes(previous);
-      throw err;
-    }
-  };
-
   if (!authReady) {
     return (
       <div className="w-full min-h-[var(--app-vh,100svh)] bg-[#0A0C10] flex items-center justify-center">
@@ -529,7 +521,10 @@ export default function App() {
                   cloudApps={cloudApps}
                   appPinHashes={appPinHashes}
                   userAccessGrants={userAccessGrants}
+                  deviceLocks={deviceLocks}
                   currentUserAccess={currentUserAccess}
+                  currentUsername={currentUsername}
+                  myDeviceId={myDeviceId}
                   hasCloudSnapshot={hasCloudSnapshot}
                   visibility={hubVisibility}
                   sessionNotice={sessionNotice}
@@ -537,8 +532,6 @@ export default function App() {
                   onForceReturnToAppHub={() => setActiveTab('app_hub')}
                   onOpenProfileTab={() => setActiveTab('profile')}
                   onChangeVisibility={handleChangeVisibility}
-                  onSaveAppPasscode={handleSaveAppPasscode}
-                  onDeleteAppPasscode={handleDeleteAppPasscode}
                   isOwner={isOwner}
                   userId={currentUser.uid}
                   ownerEmail={currentUser.email || ''}

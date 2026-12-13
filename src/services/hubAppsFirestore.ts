@@ -15,6 +15,7 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   AccessDurationUnit,
   AppTier,
+  DeviceLockClaim,
   HubVisibilitySettings,
   SavedWebsite,
   UserAccessGrant,
@@ -33,6 +34,8 @@ const APP_PIN_DOC_PREFIX = 'hub_pin_';
 const APP_PIN_DOC_NAME = 'SYS_APP_PIN';
 const USER_ACCESS_DOC_PREFIX = 'hub_access_';
 const USER_ACCESS_DOC_NAME = 'SYS_USER_ACCESS';
+const DEVICE_LOCK_DOC_PREFIX = 'hub_lock_';
+const DEVICE_LOCK_DOC_NAME = 'SYS_DEVICE_LOCK';
 
 function encodeVisibilityUrl(settings: HubVisibilitySettings): string {
   const hideAll = settings.hideAllApps ? '1' : '0';
@@ -143,6 +146,36 @@ function decodeUserAccessUrl(rawUrl: string, fallbackDocId: string): UserAccessG
   }
 }
 
+export function getDeviceLockDocId(username: string, pinHash: string): string {
+  const cleanUser = normalizeAccessUsername(username) || 'user';
+  const prefix = pinHash.trim().toLowerCase().slice(0, 12) || 'pin';
+  return sanitizeHubAppId(`${DEVICE_LOCK_DOC_PREFIX}${cleanUser}_${prefix}`);
+}
+
+function encodeDeviceLockUrl(claim: DeviceLockClaim): string {
+  return `https://lock.mexi.local/?username=${encodeURIComponent(claim.username)}&pin=${encodeURIComponent(claim.pinHashPrefix)}&deviceId=${encodeURIComponent(claim.deviceId)}&lockedAt=${claim.lockedAt}`;
+}
+
+function decodeDeviceLockUrl(rawUrl: string, fallbackDocId: string): DeviceLockClaim | null {
+  try {
+    const parsed = new URL(rawUrl);
+    const username = normalizeAccessUsername(parsed.searchParams.get('username') || '');
+    const pinHashPrefix = (parsed.searchParams.get('pin') || '').trim().toLowerCase();
+    const deviceId = (parsed.searchParams.get('deviceId') || '').trim();
+    const lockedAt = Number(parsed.searchParams.get('lockedAt') || '0');
+    if (!username || !deviceId) return null;
+    return {
+      lockId: fallbackDocId,
+      username,
+      pinHashPrefix,
+      deviceId,
+      lockedAt: Number.isFinite(lockedAt) && lockedAt > 0 ? lockedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function sanitizeHubAppId(rawId?: string): string {
   const base = (rawId || `app_${Date.now()}`)
     .trim()
@@ -161,7 +194,8 @@ export function subscribeToHubApps(
     apps: SavedWebsite[],
     visibility: HubVisibilitySettings,
     appPinHashes: Record<string, string>,
-    userAccessGrants: Record<string, UserAccessGrant>
+    userAccessGrants: Record<string, UserAccessGrant>,
+    deviceLocks: Record<string, DeviceLockClaim>
   ) => void,
   onError?: (err: unknown) => void
 ): () => void {
@@ -172,6 +206,7 @@ export function subscribeToHubApps(
       let visibility: HubVisibilitySettings = { ...DEFAULT_HUB_VISIBILITY };
       const appPinHashes: Record<string, string> = {};
       const userAccessGrants: Record<string, UserAccessGrant> = {};
+      const deviceLocks: Record<string, DeviceLockClaim> = {};
       const apps: SavedWebsite[] = [];
 
       for (const docSnap of snapshot.docs) {
@@ -209,6 +244,18 @@ export function subscribeToHubApps(
           continue;
         }
 
+        if (
+          docSnap.id.startsWith(DEVICE_LOCK_DOC_PREFIX) ||
+          id.startsWith(DEVICE_LOCK_DOC_PREFIX) ||
+          name === DEVICE_LOCK_DOC_NAME
+        ) {
+          const decodedClaim = decodeDeviceLockUrl(rawUrl, docSnap.id);
+          if (decodedClaim) {
+            deviceLocks[decodedClaim.lockId] = decodedClaim;
+          }
+          continue;
+        }
+
         if (!name || !rawUrl) continue;
         apps.push({
           id,
@@ -222,7 +269,7 @@ export function subscribeToHubApps(
         });
       }
 
-      onData(apps, visibility, appPinHashes, userAccessGrants);
+      onData(apps, visibility, appPinHashes, userAccessGrants, deviceLocks);
     },
     (error) => {
       const code = (error as { code?: string })?.code || '';
@@ -344,6 +391,75 @@ export async function updateUserAccessPinInCloud(
     return updated;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `${COLLECTION_PATH}/${docId}`);
+  }
+}
+
+export async function claimPasscodeDeviceInCloud(
+  username: string,
+  pinHash: string,
+  deviceId: string
+): Promise<{ ok: true; claim: DeviceLockClaim } | { ok: false; reason: 'other_device' | 'permission_denied' | 'error' }> {
+  const cleanUser = normalizeAccessUsername(username);
+  const cleanPinPrefix = pinHash.trim().toLowerCase().slice(0, 12);
+  if (!cleanUser || !cleanPinPrefix || !deviceId.trim()) {
+    return { ok: false, reason: 'error' };
+  }
+  const lockId = getDeviceLockDocId(cleanUser, pinHash);
+  const ref = doc(db, COLLECTION_PATH, lockId);
+  const nextClaim: DeviceLockClaim = {
+    lockId,
+    username: cleanUser,
+    pinHashPrefix: cleanPinPrefix,
+    deviceId: deviceId.trim(),
+    lockedAt: Date.now(),
+  };
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const data = snap.data();
+      const existing = decodeDeviceLockUrl(
+        typeof data?.url === 'string' ? data.url : '',
+        lockId
+      );
+      if (existing && existing.deviceId !== nextClaim.deviceId) {
+        return { ok: false, reason: 'other_device' };
+      }
+      return { ok: true, claim: existing || nextClaim };
+    }
+
+    await setDoc(ref, {
+      id: lockId,
+      name: DEVICE_LOCK_DOC_NAME,
+      url: encodeDeviceLockUrl(nextClaim),
+      accentColor: '#EF4444',
+      tier: 'paid',
+      isStarter: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return { ok: true, claim: nextClaim };
+  } catch (error) {
+    const code = (error as { code?: string })?.code || '';
+    const msg = error instanceof Error ? error.message.toLowerCase() : '';
+    if (code === 'permission-denied' || msg.includes('permission')) {
+      return { ok: false, reason: 'permission_denied' };
+    }
+    return { ok: false, reason: 'error' };
+  }
+}
+
+export async function resetUserDeviceLockInCloud(
+  username: string,
+  pinHash?: string
+): Promise<void> {
+  if (!pinHash || pinHash.startsWith('revoked_')) return;
+  const lockId = getDeviceLockDocId(username, pinHash);
+  const ref = doc(db, COLLECTION_PATH, lockId);
+  try {
+    await deleteDoc(ref);
+  } catch {
+    // Ignore if lock doc does not exist
   }
 }
 

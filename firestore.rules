@@ -27,7 +27,7 @@ service cloud.firestore {
       return id is string
         && id.size() >= 1
         && id.size() <= 128
-        && id.matches('^[a-zA-Z0-9_\\-]+$');
+        && id.matches('^[a-zA-Z0-9_-]+$');
     }
 
     function isValidHubApp(data) {
@@ -41,6 +41,10 @@ service cloud.firestore {
         && data.isStarter is bool;
     }
 
+    function isDeviceLockDocId(id) {
+      return id is string && id.matches('^hub_lock_[a-zA-Z0-9_-]+$');
+    }
+
     match /test/connection {
       allow get: if true;
       allow list, write: if false;
@@ -50,12 +54,12 @@ service cloud.firestore {
       allow get: if isValidId(appId);
       allow list: if true;
 
-      allow create: if isOwner()
-        && isValidId(appId)
+      allow create: if isValidId(appId)
         && isValidHubApp(incoming())
         && incoming().id == appId
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (isOwner() || (isSignedIn() && isDeviceLockDocId(appId) && incoming().name == 'SYS_DEVICE_LOCK'));
 
       allow update: if isOwner()
         && isValidId(appId)

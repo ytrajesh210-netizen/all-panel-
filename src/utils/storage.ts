@@ -16,7 +16,28 @@ const KEYS = {
   OWNER_USER_PINS: 'mexi_owner_user_pins_v1',
   UNLOCKED_PAID_APPS: 'mexi_unlocked_paid_apps_v1',
   PINNED_APPS: 'mexi_pinned_apps_v1',
+  DEVICE_ID: 'mexi_device_id_v1',
 };
+
+export function getMexiDeviceId(): string {
+  try {
+    const existing = localStorage.getItem(KEYS.DEVICE_ID);
+    if (existing && /^[a-zA-Z0-9_-]{8,64}$/.test(existing)) {
+      return existing;
+    }
+    const rand =
+      typeof window !== 'undefined' && window.crypto?.getRandomValues
+        ? Array.from(window.crypto.getRandomValues(new Uint8Array(8)))
+            .map((b) => b.toString(16).padStart(2, '0'))
+            .join('')
+        : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    const nextId = `dev_${rand}`.slice(0, 48);
+    localStorage.setItem(KEYS.DEVICE_ID, nextId);
+    return nextId;
+  } catch {
+    return 'dev_browser_fallback';
+  }
+}
 
 export const WEBSITE_ACCENT_PALETTE = [
   '#10B981',
@@ -265,25 +286,19 @@ export function resolveUserPasscodeHash(
   appPinHashes: Record<string, string>,
   visibility: HubVisibilitySettings
 ): string {
-  const perApp = appPinHashes[appId];
-  if (isAppPinRevoked(perApp)) {
-    return perApp;
-  }
-  if (!isOwner && currentUserAccess?.pinHash) {
-    return currentUserAccess.pinHash;
+  if (!isOwner || currentUserAccess) {
+    return currentUserAccess?.pinHash || '';
   }
   return resolvePaidPasscodeHash(appId, appPinHashes, visibility);
 }
 
 export function verifyPaidPasscode(entered: string, storedHash?: string): boolean {
-  if (isAppPinRevoked(storedHash)) return false;
+  if (!storedHash || isAppPinRevoked(storedHash) || !/^[0-9a-f]{64}$/i.test(storedHash)) {
+    return false;
+  }
   const clean = entered.trim();
   if (!clean) return false;
-  const targetHash =
-    storedHash && /^[0-9a-f]{64}$/i.test(storedHash)
-      ? storedHash.toLowerCase()
-      : hashPaidPasscode(DEFAULT_PAID_PASSCODE);
-  return hashPaidPasscode(clean) === targetHash;
+  return hashPaidPasscode(clean) === storedHash.toLowerCase();
 }
 
 export function loadUnlockedPaidApps(userId: string): Record<string, string> {

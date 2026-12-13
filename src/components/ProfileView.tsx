@@ -116,14 +116,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       );
     }
 
-    if (isOwner) {
-      return (
-        <div className="inline-flex items-center justify-center px-4 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-xs font-semibold text-emerald-400">
-          Account Active · Lifetime
-        </div>
-      );
-    }
-
     return (
       <div className="inline-flex items-center justify-center px-4 py-1.5 rounded-full bg-slate-200/70 dark:bg-[#141923] border border-slate-300/60 dark:border-[#242C3D] text-xs font-medium text-slate-600 dark:text-slate-400">
         No Active Plan · Share {handleSlug}

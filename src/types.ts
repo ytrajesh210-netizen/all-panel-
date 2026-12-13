@@ -34,6 +34,14 @@ export interface UserAccessGrant {
   pinHash?: string;
 }
 
+export interface DeviceLockClaim {
+  lockId: string;
+  username: string;
+  pinHashPrefix: string;
+  deviceId: string;
+  lockedAt: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'model';

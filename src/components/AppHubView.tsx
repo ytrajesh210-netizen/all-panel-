@@ -7,13 +7,11 @@ import {
   Copy,
   Delete,
   ExternalLink,
-  KeyRound,
   Lock,
   LockOpen,
   Pin,
   PinOff,
   Plus,
-  RefreshCw,
   Search,
   Shield,
   ShieldCheck,
@@ -21,27 +19,26 @@ import {
   X,
 } from 'lucide-react';
 import {
+  claimPasscodeDeviceInCloud,
   createHubAppInCloud,
+  getDeviceLockDocId,
   updateHubAppInCloud,
 } from '../services/hubAppsFirestore';
 import {
   AppTier,
+  DeviceLockClaim,
   HubVisibilitySettings,
   SavedWebsite,
   UserAccessGrant,
 } from '../types';
 import {
   extractDomainLabel,
-  generateRandomSixDigitPin,
-  hashPaidPasscode,
   isAppPinRevoked,
   isLifetimeGrant,
-  loadOwnerAppPins,
   loadUnlockedPaidApps,
   loadUserPinnedApps,
   removeUnlockedPaidApp,
   resolveUserPasscodeHash,
-  saveOwnerAppPinHint,
   saveUnlockedPaidApp,
   saveUserPinnedApps,
   verifyPaidPasscode,
@@ -53,18 +50,49 @@ const OWNER_FIRESTORE_RULES = `rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     match /{document=**} { allow read, write: if false; }
+    function isSignedIn() { return request.auth != null; }
     function isOwner() {
-      return request.auth != null
+      return isSignedIn()
         && request.auth.token.email == 'ytrajesh210@gmail.com'
         && request.auth.token.email_verified == true;
+    }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+    function isValidHubApp(data) {
+      return data.keys().hasAll(['id', 'name', 'url', 'accentColor', 'tier', 'isStarter', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'url', 'accentColor', 'tier', 'isStarter', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.url is string && data.url.size() >= 4 && data.url.size() <= 500 && data.url.matches('^https?://.+')
+        && data.accentColor is string && data.accentColor.size() == 7 && data.accentColor.matches('^#[0-9a-fA-F]{6}$')
+        && data.tier in ['free', 'paid']
+        && data.isStarter is bool;
+    }
+    function isDeviceLockDocId(id) {
+      return id is string && id.matches('^hub_lock_[a-zA-Z0-9_-]+$');
     }
     match /test/connection {
       allow get: if true;
       allow list, write: if false;
     }
     match /hub_apps/{appId} {
-      allow get, list: if true;
-      allow create, update, delete: if isOwner();
+      allow get: if isValidId(appId);
+      allow list: if true;
+      allow create: if isValidId(appId)
+        && isValidHubApp(request.resource.data)
+        && request.resource.data.id == appId
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && (isOwner() || (isSignedIn() && isDeviceLockDocId(appId) && request.resource.data.name == 'SYS_DEVICE_LOCK'));
+      allow update: if isOwner()
+        && isValidId(appId)
+        && isValidHubApp(request.resource.data)
+        && request.resource.data.id == appId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'url', 'accentColor', 'tier', 'isStarter', 'updatedAt']);
+      allow delete: if isOwner() && isValidId(appId);
     }
   }
 }`;
@@ -75,6 +103,9 @@ interface AppHubViewProps {
   appPinHashes: Record<string, string>;
   userAccessGrants: Record<string, UserAccessGrant>;
   currentUserAccess: UserAccessGrant | null;
+  deviceLocks: Record<string, DeviceLockClaim>;
+  currentUsername: string;
+  myDeviceId: string;
   hasCloudSnapshot: boolean;
   visibility: HubVisibilitySettings;
   sessionNotice: string | null;
@@ -82,8 +113,6 @@ interface AppHubViewProps {
   onForceReturnToAppHub: () => void;
   onOpenProfileTab?: () => void;
   onChangeVisibility: (next: HubVisibilitySettings) => Promise<void>;
-  onSaveAppPasscode: (appId: string, pinHash: string) => Promise<void>;
-  onDeleteAppPasscode: (appId: string) => Promise<void>;
   isOwner: boolean;
   userId: string;
   ownerEmail: string;
@@ -98,6 +127,9 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   appPinHashes,
   userAccessGrants,
   currentUserAccess,
+  deviceLocks,
+  currentUsername,
+  myDeviceId,
   hasCloudSnapshot,
   visibility,
   sessionNotice,
@@ -105,8 +137,6 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   onForceReturnToAppHub,
   onOpenProfileTab,
   onChangeVisibility,
-  onSaveAppPasscode,
-  onDeleteAppPasscode,
   isOwner,
   userId,
   ownerEmail,
@@ -119,7 +149,6 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   const [siteName, setSiteName] = useState('');
   const [siteUrl, setSiteUrl] = useState('');
   const [siteTier, setSiteTier] = useState<AppTier>('paid');
-  const [appPasscode, setAppPasscode] = useState('');
   const [accentColor, setAccentColor] = useState<string>(WEBSITE_ACCENT_PALETTE[1]);
   const [submitting, setSubmitting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -132,6 +161,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   const [unlockPin, setUnlockPin] = useState('');
   const [unlockError, setUnlockError] = useState<string | null>(null);
   const [unlockSuccessAnim, setUnlockSuccessAnim] = useState(false);
+  const [claimingDevice, setClaimingDevice] = useState(false);
   const [pinShakeAnim, setPinShakeAnim] = useState(false);
   const [localAlert, setLocalAlert] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -155,6 +185,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   }, [userId]);
 
   useEffect(() => {
+    if (isOwner && !currentUserAccess) return;
     const nextUnlocked = loadUnlockedPaidApps(userId);
     let changed = false;
     const grantActive = Boolean(
@@ -169,13 +200,17 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
         appPinHashes,
         visibility
       );
+      const lockClaim =
+        expectedHash && !isAppPinRevoked(expectedHash)
+          ? deviceLocks[getDeviceLockDocId(currentUsername, expectedHash)]
+          : undefined;
+      const lockedElsewhere = Boolean(lockClaim && lockClaim.deviceId !== myDeviceId);
       const lostAccess =
         hasCloudSnapshot &&
-        !isOwner &&
         (!grantActive ||
           !currentUserAccess ||
           (!currentUserAccess.appIds.includes('all') && !currentUserAccess.appIds.includes(appId)));
-      if (isAppPinRevoked(expectedHash) || expectedHash !== savedHash || lostAccess) {
+      if (!expectedHash || isAppPinRevoked(expectedHash) || expectedHash !== savedHash || lostAccess || lockedElsewhere) {
         delete nextUnlocked[appId];
         removeUnlockedPaidApp(userId, appId);
         changed = true;
@@ -184,7 +219,18 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     if (changed) {
       setUnlockedApps({ ...nextUnlocked });
     }
-  }, [appPinHashes, currentUserAccess, hasCloudSnapshot, isOwner, nowMs, userId, visibility]);
+  }, [
+    appPinHashes,
+    currentUserAccess,
+    currentUsername,
+    deviceLocks,
+    hasCloudSnapshot,
+    isOwner,
+    myDeviceId,
+    nowMs,
+    userId,
+    visibility,
+  ]);
 
   useEffect(() => {
     if (!currentUserAccess || isLifetimeGrant(currentUserAccess)) return;
@@ -229,10 +275,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
           ? 'Paid apps hidden'
           : null;
 
-  const isAppProtected = useCallback(
-    (site: SavedWebsite) => site.tier === 'paid' || Boolean(appPinHashes[site.id]),
-    [appPinHashes]
-  );
+  const isAppProtected = useCallback((site: SavedWebsite) => site.tier === 'paid', []);
 
   const hasTimedAccessForApp = useCallback(
     (site: SavedWebsite, timestamp: number = nowMs) => {
@@ -247,7 +290,8 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   const isAppUnlockedForUser = useCallback(
     (site: SavedWebsite, timestamp: number = nowMs) => {
       if (!isAppProtected(site)) return true;
-      if (!isOwner && !hasTimedAccessForApp(site, timestamp)) return false;
+      if (isOwner && !currentUserAccess) return true;
+      if (!hasTimedAccessForApp(site, timestamp)) return false;
       const expectedHash = resolveUserPasscodeHash(
         site.id,
         isOwner,
@@ -255,15 +299,20 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
         appPinHashes,
         visibility
       );
-      if (isAppPinRevoked(expectedHash)) return false;
+      if (!expectedHash || isAppPinRevoked(expectedHash)) return false;
+      const claim = deviceLocks[getDeviceLockDocId(currentUsername, expectedHash)];
+      if (claim && claim.deviceId !== myDeviceId) return false;
       return unlockedApps[site.id] === expectedHash;
     },
     [
       appPinHashes,
       currentUserAccess,
+      currentUsername,
+      deviceLocks,
       hasTimedAccessForApp,
       isAppProtected,
       isOwner,
+      myDeviceId,
       nowMs,
       unlockedApps,
       visibility,
@@ -353,7 +402,6 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     setSiteName('');
     setSiteUrl('');
     setSiteTier(defaultTier);
-    setAppPasscode(defaultTier === 'paid' ? generateRandomSixDigitPin() : '');
     setAccentColor(WEBSITE_ACCENT_PALETTE[1]);
     setUrlError(null);
     setStatusMessage(null);
@@ -365,19 +413,10 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   };
 
   const openEditModal = (app: SavedWebsite) => {
-    const savedHints = loadOwnerAppPins();
-    const rawHash = appPinHashes[app.id];
-    const revoked = isAppPinRevoked(rawHash);
     setEditingId(app.id);
     setSiteName(app.name);
     setSiteUrl(app.url);
     setSiteTier(app.tier);
-    setAppPasscode(
-      app.tier === 'paid'
-        ? (!revoked && savedHints[app.id]) ||
-            (!rawHash || revoked ? generateRandomSixDigitPin() : '')
-        : ''
-    );
     setAccentColor(app.accentColor || WEBSITE_ACCENT_PALETTE[1]);
     setUrlError(null);
     setStatusMessage(null);
@@ -460,13 +499,18 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     setUnlockPin('');
     setUnlockError(null);
     setUnlockSuccessAnim(false);
+    setClaimingDevice(false);
     setPinShakeAnim(false);
   }, []);
 
   const handleOpenSite = (site: SavedWebsite) => {
     setMenuOpenId(null);
     if (isAppProtected(site)) {
-      if (!isOwner && !hasTimedAccessForApp(site)) {
+      if (isOwner && !currentUserAccess) {
+        launchSiteDirect(site);
+        return;
+      }
+      if (!hasTimedAccessForApp(site)) {
         setAccessRequiredSite(site);
         return;
       }
@@ -477,14 +521,28 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
         appPinHashes,
         visibility
       );
-      if (!isAppPinRevoked(expectedHash) && unlockedApps[site.id] === expectedHash) {
+      const claim =
+        expectedHash && !isAppPinRevoked(expectedHash)
+          ? deviceLocks[getDeviceLockDocId(currentUsername, expectedHash)]
+          : undefined;
+      const lockedElsewhere = Boolean(claim && claim.deviceId !== myDeviceId);
+
+      if (
+        !lockedElsewhere &&
+        expectedHash &&
+        !isAppPinRevoked(expectedHash) &&
+        unlockedApps[site.id] === expectedHash
+      ) {
         launchSiteDirect(site);
         return;
       }
       setUnlockTargetSite(site);
       setUnlockPin('');
-      setUnlockError(null);
+      setUnlockError(
+        lockedElsewhere ? 'Passcode already locked to another device.' : null
+      );
       setUnlockSuccessAnim(false);
+      setClaimingDevice(false);
       setPinShakeAnim(false);
       return;
     }
@@ -492,46 +550,90 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   };
 
   const handleDigitInput = useCallback(
-    (digit: string) => {
-      if (!unlockTargetSite || unlockSuccessAnim || unlockPin.length >= 6) return;
+    async (digit: string) => {
+      if (!unlockTargetSite || unlockSuccessAnim || claimingDevice || unlockPin.length >= 6) return;
       const nextPin = `${unlockPin}${digit}`;
       setUnlockPin(nextPin);
       setUnlockError(null);
       setPinShakeAnim(false);
 
       if (nextPin.length === 6) {
+        const siteToOpen = unlockTargetSite;
         const expectedHash = resolveUserPasscodeHash(
-          unlockTargetSite.id,
+          siteToOpen.id,
           isOwner,
           currentUserAccess,
           appPinHashes,
           visibility
         );
-        if (verifyPaidPasscode(nextPin, expectedHash)) {
-          const siteToOpen = unlockTargetSite;
-          const nextUnlocked = saveUnlockedPaidApp(userId, siteToOpen.id, expectedHash);
-          setUnlockedApps(nextUnlocked);
-          setUnlockSuccessAnim(true);
-          window.setTimeout(() => {
-            closeUnlockScreen();
-            launchSiteDirect(siteToOpen);
-          }, 420);
-        } else {
+        if (!expectedHash || isAppPinRevoked(expectedHash)) {
           setPinShakeAnim(true);
-          setUnlockError(`Incorrect passcode for ${unlockTargetSite.name}.`);
+          setUnlockError('Passcode removed by admin. Contact admin for a new PIN.');
+          window.setTimeout(() => {
+            setUnlockPin('');
+            setPinShakeAnim(false);
+          }, 420);
+          return;
+        }
+        if (!verifyPaidPasscode(nextPin, expectedHash)) {
+          setPinShakeAnim(true);
+          setUnlockError(`Incorrect passcode for ${siteToOpen.name}.`);
           window.setTimeout(() => {
             setUnlockPin('');
             setPinShakeAnim(false);
           }, 400);
+          return;
         }
+
+        const lockId = getDeviceLockDocId(currentUsername, expectedHash);
+        const existingClaim = deviceLocks[lockId];
+        if (existingClaim && existingClaim.deviceId !== myDeviceId) {
+          setPinShakeAnim(true);
+          setUnlockError('Passcode already locked to another device.');
+          window.setTimeout(() => {
+            setUnlockPin('');
+            setPinShakeAnim(false);
+          }, 420);
+          return;
+        }
+
+        setClaimingDevice(true);
+        const claimRes = await claimPasscodeDeviceInCloud(
+          currentUsername,
+          expectedHash,
+          myDeviceId
+        );
+        setClaimingDevice(false);
+
+        if (!claimRes.ok && claimRes.reason === 'other_device') {
+          setPinShakeAnim(true);
+          setUnlockError('Passcode already locked to another device.');
+          window.setTimeout(() => {
+            setUnlockPin('');
+            setPinShakeAnim(false);
+          }, 420);
+          return;
+        }
+
+        const nextUnlocked = saveUnlockedPaidApp(userId, siteToOpen.id, expectedHash);
+        setUnlockedApps(nextUnlocked);
+        setUnlockSuccessAnim(true);
+        window.setTimeout(() => {
+          closeUnlockScreen();
+          launchSiteDirect(siteToOpen);
+        }, 420);
       }
     },
     [
       appPinHashes,
+      claimingDevice,
       closeUnlockScreen,
       currentUserAccess,
+      currentUsername,
+      deviceLocks,
       isOwner,
       launchSiteDirect,
+      myDeviceId,
       unlockPin,
       unlockSuccessAnim,
       unlockTargetSite,
@@ -571,22 +673,6 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
       return;
     }
 
-    const rawPin = appPasscode.trim();
-    const existingPinExists = editingId ? Boolean(appPinHashes[editingId]) : false;
-    if (siteTier === 'paid' && rawPin.length > 0 && !/^\d{6}$/.test(rawPin)) {
-      setUrlError('Enter a 6-digit passcode (0-9) or leave blank to auto-generate.');
-      return;
-    }
-
-    const effectivePin =
-      siteTier === 'paid'
-        ? /^\d{6}$/.test(rawPin)
-          ? rawPin
-          : !editingId || !existingPinExists
-            ? generateRandomSixDigitPin()
-            : ''
-        : '';
-
     const cleanName = siteName.trim() || extractDomainLabel(cleanUrl);
     setSubmitting(true);
     setUrlError(null);
@@ -602,27 +688,16 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
           tier: siteTier,
           isStarter: existing?.isStarter ?? false,
         });
-        if (siteTier === 'paid' && /^\d{6}$/.test(effectivePin)) {
-          await onSaveAppPasscode(editingId, hashPaidPasscode(effectivePin));
-          saveOwnerAppPinHint(editingId, effectivePin);
-        } else if (siteTier === 'free' && existingPinExists) {
-          await onDeleteAppPasscode(editingId);
-          saveOwnerAppPinHint(editingId, '');
-        }
         setShowAddDialog(false);
         resetPublishForm();
       } else {
-        const created = await createHubAppInCloud({
+        await createHubAppInCloud({
           name: cleanName,
           url: cleanUrl,
           accentColor,
           tier: siteTier,
           isStarter: false,
         });
-        if (siteTier === 'paid' && /^\d{6}$/.test(effectivePin)) {
-          await onSaveAppPasscode(created.id, hashPaidPasscode(effectivePin));
-          saveOwnerAppPinHint(created.id, effectivePin);
-        }
         setShowAddDialog(false);
         resetPublishForm();
       }
@@ -1050,12 +1125,6 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
                     onClick={() => {
                       setSiteTier(tier);
                       setUrlError(null);
-                      if (tier === 'paid' && !appPasscode.trim()) {
-                        const existingHasPin = editingId ? Boolean(appPinHashes[editingId]) : false;
-                        if (!existingHasPin) {
-                          setAppPasscode(generateRandomSixDigitPin());
-                        }
-                      }
                     }}
                     className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                       siteTier === tier
@@ -1067,50 +1136,6 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
                   </button>
                 ))}
               </div>
-
-              {siteTier === 'paid' && (
-                <div className="rounded-xl bg-violet-500/10 border border-violet-500/30 p-3 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-violet-300 inline-flex items-center gap-1.5">
-                      <Lock className="w-3.5 h-3.5" />
-                      App 6-Digit Passcode
-                    </span>
-                    <span className="text-[10px] text-violet-300/80">
-                      Auto-assigned • 1 app only
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <div className="relative flex-1">
-                      <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={appPasscode}
-                        onChange={(e) => {
-                          setAppPasscode(e.target.value.replace(/\D/g, '').slice(0, 6));
-                          setUrlError(null);
-                        }}
-                        placeholder={
-                          editingId && appPinHashes[editingId]
-                            ? 'Leave blank to keep PIN'
-                            : '6-digit PIN'
-                        }
-                        maxLength={6}
-                        className="w-full min-h-[38px] pl-8 pr-3 rounded-xl bg-white dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] text-xs font-semibold tracking-widest text-slate-900 dark:text-slate-100 placeholder:tracking-normal placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-600"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setAppPasscode(generateRandomSixDigitPin())}
-                      title="Generate random 6-digit passcode"
-                      className="min-h-[38px] px-2.5 rounded-xl bg-white dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-violet-400 inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      New
-                    </button>
-                  </div>
-                </div>
-              )}
 
               <div className="flex items-center justify-between gap-2 pt-1">
                 <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -1235,7 +1260,9 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
             <p className="mt-2 text-xs text-slate-400 leading-relaxed max-w-[270px]">
               {unlockSuccessAnim
                 ? 'Passcode verified — launching app now...'
-                : `Enter the 6-digit passcode to unlock ${unlockTargetSite.name}.`}
+                : claimingDevice
+                  ? 'Verifying 1-device lock...'
+                  : `Enter your 6-digit passcode to unlock ${unlockTargetSite.name}.`}
             </p>
 
             <div className={`mt-7 flex items-center justify-center gap-4 ${pinShakeAnim ? 'animate-mexi-shake' : ''}`}>
@@ -1274,7 +1301,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
                 <button
                   key={digit}
                   type="button"
-                  disabled={unlockSuccessAnim}
+                  disabled={unlockSuccessAnim || claimingDevice}
                   onClick={() => handleDigitInput(digit)}
                   className="h-14 rounded-full text-2xl font-medium text-white hover:bg-white/5 active:bg-white/15 active:scale-95 transition-all flex items-center justify-center tabular-nums cursor-pointer disabled:opacity-50"
                 >
@@ -1286,7 +1313,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
 
               <button
                 type="button"
-                disabled={unlockSuccessAnim}
+                disabled={unlockSuccessAnim || claimingDevice}
                 onClick={() => handleDigitInput('0')}
                 className="h-14 rounded-full text-2xl font-medium text-white hover:bg-white/5 active:bg-white/15 active:scale-95 transition-all flex items-center justify-center tabular-nums cursor-pointer disabled:opacity-50"
               >
@@ -1469,12 +1496,11 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
         <AdminPanelModal
           ownerEmail={ownerEmail}
           cloudApps={cloudApps}
-          appPinHashes={appPinHashes}
+          allWebsites={websites}
           userAccessGrants={userAccessGrants}
+          deviceLocks={deviceLocks}
           visibility={visibility}
           onChangeVisibility={onChangeVisibility}
-          onSaveAppPasscode={onSaveAppPasscode}
-          onDeleteAppPasscode={onDeleteAppPasscode}
           onEditApp={openEditModal}
           onClose={() => setShowAdminPanel(false)}
         />
