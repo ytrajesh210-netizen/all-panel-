@@ -85,8 +85,8 @@ export default function App() {
   const myDeviceId = useMemo(() => getMexiDeviceId(), []);
   const wasTimedAccessActiveRef = useRef(false);
   const prevPinHashesRef = useRef<Record<string, string> | null>(null);
-  const prevUserPinHashRef = useRef<string | null | undefined>(undefined);
-  const wasClaimedOnThisDeviceRef = useRef(false);
+  const prevUserPinMapRef = useRef<Record<string, string> | null>(null);
+  const claimedPinHashesRef = useRef<Set<string>>(new Set());
 
   const syncCatalogFromServer = useCallback(async () => {
     try {
@@ -168,13 +168,19 @@ export default function App() {
     if (!currentUser) {
       wasTimedAccessActiveRef.current = false;
       prevPinHashesRef.current = null;
-      prevUserPinHashRef.current = undefined;
-      wasClaimedOnThisDeviceRef.current = false;
+      prevUserPinMapRef.current = null;
+      claimedPinHashesRef.current = new Set();
       return;
     }
-    if (isOwner || !currentUserAccess || isLifetimeGrant(currentUserAccess)) return;
-    if (currentUserAccess.expiresAt <= Date.now()) return;
-    if (currentUserAccess.expiresAt - Date.now() > 86_400_000) return;
+    if (isOwner || !currentUserAccess || currentUserAccess.appIds.length === 0) return;
+    const now = Date.now();
+    const entries = currentUserAccess.appGrants
+      ? Object.values(currentUserAccess.appGrants)
+      : [currentUserAccess];
+    const hasShortActive = entries.some(
+      (entry) => !isLifetimeGrant(entry) && entry.expiresAt > now && entry.expiresAt - now <= 86_400_000
+    );
+    if (!hasShortActive) return;
 
     const timer = window.setInterval(() => {
       setNowMs(Date.now());
@@ -184,51 +190,74 @@ export default function App() {
 
   useEffect(() => {
     if (!currentUser || !hasCloudSnapshot || isOwner) return;
-    const activeNow = Boolean(
+    const hasUnlockedGrants = Boolean(
       currentUserAccess &&
-        (isLifetimeGrant(currentUserAccess) || currentUserAccess.expiresAt > nowMs)
+        currentUserAccess.appIds.length > 0 &&
+        (currentUserAccess.appGrants && Object.keys(currentUserAccess.appGrants).length > 0
+          ? Object.values(currentUserAccess.appGrants).some(
+              (entry) => isLifetimeGrant(entry) || entry.expiresAt > nowMs
+            )
+          : isLifetimeGrant(currentUserAccess) || currentUserAccess.expiresAt > nowMs)
     );
     const unlockedMap = loadUnlockedPaidApps(currentUser.uid);
     for (const appId of Object.keys(unlockedMap)) {
-      const coveredByGrant =
-        activeNow &&
-        Boolean(
-          currentUserAccess &&
-            (currentUserAccess.appIds.includes('all') || currentUserAccess.appIds.includes(appId))
-        );
+      const appEntry = currentUserAccess?.appGrants?.[appId];
+      const allEntry = currentUserAccess?.appGrants?.['all'];
+      const matchingEntry = appEntry || allEntry;
+      const coveredByGrant = Boolean(
+        matchingEntry
+          ? isLifetimeGrant(matchingEntry) || matchingEntry.expiresAt > nowMs
+          : hasUnlockedGrants &&
+              currentUserAccess &&
+              (currentUserAccess.appIds.includes('all') || currentUserAccess.appIds.includes(appId))
+      );
       if (!coveredByGrant) {
         removeUnlockedPaidApp(currentUser.uid, appId);
       }
     }
-    if (wasTimedAccessActiveRef.current && !activeNow) {
+    if (wasTimedAccessActiveRef.current && !hasUnlockedGrants) {
       window.MexiNative?.closeLiveShell?.();
       setSessionNotice('Your access time ended or was removed by admin. Returned to Apps Hub.');
       setActiveTab('app_hub');
     }
-    wasTimedAccessActiveRef.current = activeNow;
+    wasTimedAccessActiveRef.current = hasUnlockedGrants;
   }, [currentUser, currentUserAccess, hasCloudSnapshot, isOwner, nowMs]);
 
   useEffect(() => {
     if (!currentUser || !hasCloudSnapshot || isOwner) return;
-    const nextPinHash = currentUserAccess?.pinHash || null;
-    if (prevUserPinHashRef.current === undefined) {
-      prevUserPinHashRef.current = nextPinHash;
+    const nextPinMap: Record<string, string> = {
+      ...(currentUserAccess?.appPinHashes || {}),
+    };
+    const allPinHash = currentUserAccess?.appGrants?.['all']?.pinHash || (currentUserAccess?.appIds.includes('all') ? currentUserAccess.pinHash : '');
+    if (allPinHash) {
+      nextPinMap.__default__ = allPinHash;
+    }
+    const prevPinMap = prevUserPinMapRef.current;
+    if (prevPinMap === null) {
+      prevUserPinMapRef.current = nextPinMap;
       return;
     }
-    if (prevUserPinHashRef.current !== nextPinHash) {
-      const unlockedMap = loadUnlockedPaidApps(currentUser.uid);
-      const hadUnlocked = Object.keys(unlockedMap).length > 0;
-      for (const appId of Object.keys(unlockedMap)) {
+
+    const unlockedMap = loadUnlockedPaidApps(currentUser.uid);
+    let invalidated = false;
+    for (const [appId, savedHash] of Object.entries(unlockedMap)) {
+      const nextAppHash = nextPinMap[appId] || nextPinMap.__default__ || '';
+      if (!nextAppHash || isAppPinRevoked(nextAppHash) || nextAppHash !== savedHash) {
         removeUnlockedPaidApp(currentUser.uid, appId);
-      }
-      if (hadUnlocked || isAppPinRevoked(nextPinHash || undefined)) {
-        window.MexiNative?.closeLiveShell?.();
-        setSessionNotice('Passcode deleted or updated by admin. Returned to Apps Hub.');
-        setActiveTab('app_hub');
+        invalidated = true;
       }
     }
-    prevUserPinHashRef.current = nextPinHash;
-  }, [currentUser, currentUserAccess?.pinHash, hasCloudSnapshot, isOwner]);
+
+    const anyNewlyRevoked = Object.entries(nextPinMap).some(
+      ([k, v]) => isAppPinRevoked(v) && prevPinMap[k] !== v
+    );
+    if (invalidated || anyNewlyRevoked) {
+      window.MexiNative?.closeLiveShell?.();
+      setSessionNotice('Passcode deleted or updated by admin. Returned to Apps Hub.');
+      setActiveTab('app_hub');
+    }
+    prevUserPinMapRef.current = nextPinMap;
+  }, [currentUser, currentUserAccess, hasCloudSnapshot, isOwner]);
 
   useEffect(() => {
     if (!currentUser || !hasCloudSnapshot) return;
@@ -258,7 +287,9 @@ export default function App() {
       const prevHash = prevPins[appId];
       const nextHash = appPinHashes[appId];
       if (prevHash !== nextHash) {
-        const hasPersonalPin = !isOwner && Boolean(currentUserAccess?.pinHash);
+        const hasPersonalPin =
+          !isOwner &&
+          Boolean(currentUserAccess?.appPinHashes?.[appId] || currentUserAccess?.pinHash);
         const appRevoked = isAppPinRevoked(nextHash);
         if (!hasPersonalPin || appRevoked) {
           const hadUnlocked = Boolean(unlockedMap[appId]);
@@ -281,41 +312,63 @@ export default function App() {
   }, [appPinHashes, currentUser, currentUserAccess, hasCloudSnapshot, hubVisibility, isOwner]);
 
   useEffect(() => {
-    if (!currentUser || !hasCloudSnapshot) return;
-    if (!currentUserAccess?.pinHash || isAppPinRevoked(currentUserAccess.pinHash)) {
-      wasClaimedOnThisDeviceRef.current = false;
+    if (!currentUser || !hasCloudSnapshot || !currentUserAccess) {
+      claimedPinHashesRef.current = new Set();
       return;
     }
-    const lockId = getDeviceLockDocId(currentUsername, currentUserAccess.pinHash);
-    const claim = deviceLocks[lockId];
-    const claimedHere = Boolean(claim && claim.deviceId === myDeviceId);
-
-    if (claim && claim.deviceId !== myDeviceId) {
-      const unlockedMap = loadUnlockedPaidApps(currentUser.uid);
-      if (Object.keys(unlockedMap).length > 0) {
-        for (const appId of Object.keys(unlockedMap)) {
-          removeUnlockedPaidApp(currentUser.uid, appId);
+    const pinHashesToWatch = new Set<string>();
+    if (currentUserAccess.pinHash && !isAppPinRevoked(currentUserAccess.pinHash)) {
+      pinHashesToWatch.add(currentUserAccess.pinHash);
+    }
+    if (currentUserAccess.appPinHashes) {
+      for (const hash of Object.values(currentUserAccess.appPinHashes)) {
+        if (hash && !isAppPinRevoked(hash)) {
+          pinHashesToWatch.add(hash);
         }
-        window.MexiNative?.closeLiveShell?.();
-        setSessionNotice('This passcode is locked to another device. Returned to Apps Hub.');
-        setActiveTab('app_hub');
       }
-      wasClaimedOnThisDeviceRef.current = false;
-      return;
     }
 
-    if (wasClaimedOnThisDeviceRef.current && !claim) {
-      const unlockedMap = loadUnlockedPaidApps(currentUser.uid);
-      for (const appId of Object.keys(unlockedMap)) {
-        removeUnlockedPaidApp(currentUser.uid, appId);
+    const nextClaimed = new Set<string>();
+    const unlockedMap = loadUnlockedPaidApps(currentUser.uid);
+    let kickedOtherDevice = false;
+    let kickedReset = false;
+
+    for (const pinHash of pinHashesToWatch) {
+      const lockId = getDeviceLockDocId(currentUsername, pinHash);
+      const claim = deviceLocks[lockId];
+      if (claim && claim.deviceId !== myDeviceId) {
+        for (const [appId, savedHash] of Object.entries(unlockedMap)) {
+          if (savedHash === pinHash) {
+            removeUnlockedPaidApp(currentUser.uid, appId);
+            kickedOtherDevice = true;
+          }
+        }
+        continue;
       }
+      if (claim && claim.deviceId === myDeviceId) {
+        nextClaimed.add(pinHash);
+      } else if (claimedPinHashesRef.current.has(pinHash) && !claim) {
+        for (const [appId, savedHash] of Object.entries(unlockedMap)) {
+          if (savedHash === pinHash) {
+            removeUnlockedPaidApp(currentUser.uid, appId);
+          }
+        }
+        kickedReset = true;
+      }
+    }
+
+    if (kickedOtherDevice) {
+      window.MexiNative?.closeLiveShell?.();
+      setSessionNotice('This passcode is locked to another device. Returned to Apps Hub.');
+      setActiveTab('app_hub');
+    } else if (kickedReset) {
       window.MexiNative?.closeLiveShell?.();
       setSessionNotice('Device lock reset by admin. Enter passcode again to unlock.');
       setActiveTab('app_hub');
     }
 
-    wasClaimedOnThisDeviceRef.current = claimedHere;
-  }, [currentUser, currentUserAccess?.pinHash, currentUsername, deviceLocks, hasCloudSnapshot, myDeviceId]);
+    claimedPinHashesRef.current = nextClaimed;
+  }, [currentUser, currentUserAccess, currentUsername, deviceLocks, hasCloudSnapshot, myDeviceId]);
 
   const websites = useMemo(() => {
     if (!hasCloudSnapshot) {

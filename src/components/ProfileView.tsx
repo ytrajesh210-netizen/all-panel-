@@ -98,7 +98,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const freeApps = websites.filter((w) => w.tier === 'free');
   const paidApps = websites.filter((w) => w.tier === 'paid');
 
-  const accessStatus = userAccessGrant ? formatRemainingAccessLabel(userAccessGrant, nowMs) : null;
+  const hasGrantedApps = Boolean(userAccessGrant && userAccessGrant.appIds.length > 0);
+  const accessStatus = hasGrantedApps && userAccessGrant ? formatRemainingAccessLabel(userAccessGrant, nowMs) : null;
 
   const renderAccountStatusPill = () => {
     if (accessStatus) {

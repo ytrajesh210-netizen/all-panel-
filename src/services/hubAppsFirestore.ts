@@ -19,6 +19,7 @@ import {
   HubVisibilitySettings,
   SavedWebsite,
   UserAccessGrant,
+  UserAppAccessEntry,
 } from '../types';
 import {
   calculateExpiresAt,
@@ -95,13 +96,25 @@ function decodeAppPinUrl(rawUrl: string, fallbackDocId: string): { appId: string
   }
 }
 
-export function getUserAccessDocId(username: string): string {
-  const cleanUser = normalizeAccessUsername(username);
-  return sanitizeHubAppId(`${USER_ACCESS_DOC_PREFIX}${cleanUser || 'user'}`);
+export function getUserAccessDocId(username: string, appId?: string): string {
+  const cleanUser = normalizeAccessUsername(username) || 'user';
+  if (!appId || appId === 'all') {
+    return sanitizeHubAppId(`${USER_ACCESS_DOC_PREFIX}${cleanUser}`);
+  }
+  const cleanApp = sanitizeHubAppId(appId);
+  return sanitizeHubAppId(`${USER_ACCESS_DOC_PREFIX}${cleanUser}__${cleanApp}`);
 }
 
-function encodeUserAccessUrl(grant: UserAccessGrant): string {
-  const appsParam = grant.appIds.length > 0 ? grant.appIds.join(',') : 'all';
+function encodeUserAccessUrl(grant: {
+  username: string;
+  expiresAt: number;
+  durationUnit: AccessDurationUnit;
+  durationValue: number;
+  appIds: string[];
+  pinHash?: string;
+}): string {
+  const cleanIds = grant.appIds.filter((id) => id && id !== 'none');
+  const appsParam = cleanIds.length > 0 ? cleanIds.join(',') : 'none';
   const pinParam = grant.pinHash ? `&pinHash=${encodeURIComponent(grant.pinHash)}` : '';
   return `https://access.mexi.local/?username=${encodeURIComponent(grant.username)}&expiresAt=${grant.expiresAt}&unit=${encodeURIComponent(grant.durationUnit)}&val=${grant.durationValue}&apps=${encodeURIComponent(appsParam)}${pinParam}`;
 }
@@ -109,11 +122,13 @@ function encodeUserAccessUrl(grant: UserAccessGrant): string {
 function decodeUserAccessUrl(rawUrl: string, fallbackDocId: string): UserAccessGrant | null {
   try {
     const parsed = new URL(rawUrl);
-    const rawUser =
-      parsed.searchParams.get('username') ||
-      (fallbackDocId.startsWith(USER_ACCESS_DOC_PREFIX)
-        ? fallbackDocId.slice(USER_ACCESS_DOC_PREFIX.length)
-        : '');
+    const fallbackSlug = fallbackDocId.startsWith(USER_ACCESS_DOC_PREFIX)
+      ? fallbackDocId.slice(USER_ACCESS_DOC_PREFIX.length)
+      : '';
+    const fallbackUser = fallbackSlug.includes('__')
+      ? fallbackSlug.split('__')[0]
+      : fallbackSlug;
+    const rawUser = parsed.searchParams.get('username') || fallbackUser;
     const username = normalizeAccessUsername(rawUser);
     const expiresAt = Number(parsed.searchParams.get('expiresAt') || '0');
     const rawUnit = parsed.searchParams.get('unit') || 'days';
@@ -125,20 +140,22 @@ function decodeUserAccessUrl(rawUrl: string, fallbackDocId: string): UserAccessG
       parsed.searchParams.get('val') || parsed.searchParams.get('days') || '1'
     );
     const appsRaw = (parsed.searchParams.get('apps') || 'all').trim();
-    const appIds = appsRaw
-      ? appsRaw
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean)
-      : ['all'];
+    const appIds =
+      appsRaw === 'none'
+        ? []
+        : appsRaw
+            .split(',')
+            .map((s) => s.trim())
+            .filter((s) => s && s !== 'none');
     const pinHash = (parsed.searchParams.get('pinHash') || '').trim();
     if (!username || !Number.isFinite(expiresAt) || expiresAt <= 0) return null;
     return {
+      docId: fallbackDocId,
       username,
       expiresAt,
       durationUnit,
       durationValue: Number.isFinite(rawVal) && rawVal > 0 ? rawVal : 1,
-      appIds: appIds.length > 0 ? appIds : ['all'],
+      appIds: appsRaw === 'none' ? [] : appIds.length > 0 ? appIds : ['all'],
       pinHash: pinHash || undefined,
     };
   } catch {
@@ -205,7 +222,7 @@ export function subscribeToHubApps(
     (snapshot) => {
       let visibility: HubVisibilitySettings = { ...DEFAULT_HUB_VISIBILITY };
       const appPinHashes: Record<string, string> = {};
-      const userAccessGrants: Record<string, UserAccessGrant> = {};
+      const rawUserGrants: UserAccessGrant[] = [];
       const deviceLocks: Record<string, DeviceLockClaim> = {};
       const apps: SavedWebsite[] = [];
 
@@ -237,9 +254,9 @@ export function subscribeToHubApps(
           id.startsWith(USER_ACCESS_DOC_PREFIX) ||
           name === USER_ACCESS_DOC_NAME
         ) {
-          const decodedGrant = decodeUserAccessUrl(rawUrl, id);
+          const decodedGrant = decodeUserAccessUrl(rawUrl, docSnap.id);
           if (decodedGrant) {
-            userAccessGrants[decodedGrant.username] = decodedGrant;
+            rawUserGrants.push(decodedGrant);
           }
           continue;
         }
@@ -267,6 +284,64 @@ export function subscribeToHubApps(
           tier: data.tier === 'paid' ? ('paid' as AppTier) : ('free' as AppTier),
           isStarter: Boolean(data.isStarter),
         });
+      }
+
+      const userAccessGrants: Record<string, UserAccessGrant> = {};
+      for (const docGrant of rawUserGrants) {
+        const uname = docGrant.username;
+        const legacyDocId = getUserAccessDocId(uname);
+        const isDedicatedDoc = Boolean(docGrant.docId && docGrant.docId !== legacyDocId);
+        const cleanIds = docGrant.appIds.filter((appId) => appId && appId !== 'none');
+        let target = userAccessGrants[uname];
+        if (!target) {
+          target = {
+            docId: docGrant.docId,
+            username: uname,
+            expiresAt: docGrant.expiresAt,
+            durationUnit: docGrant.durationUnit,
+            durationValue: docGrant.durationValue,
+            appIds: [],
+            pinHash: cleanIds.length > 0 ? docGrant.pinHash : undefined,
+            appPinHashes: {},
+            appGrants: {},
+          };
+          userAccessGrants[uname] = target;
+        } else if (cleanIds.length > 0 && (target.appIds.length === 0 || docGrant.expiresAt > target.expiresAt)) {
+          target.expiresAt = docGrant.expiresAt;
+          target.durationUnit = docGrant.durationUnit;
+          target.durationValue = docGrant.durationValue;
+        }
+
+        const appMap = target.appGrants as Record<string, UserAppAccessEntry>;
+        const pinMap = target.appPinHashes as Record<string, string>;
+
+        for (const appId of cleanIds) {
+          if (!target.appIds.includes(appId)) {
+            target.appIds.push(appId);
+          }
+          const existingEntry = appMap[appId];
+          const existingIsDedicated = Boolean(
+            existingEntry?.docId && existingEntry.docId !== legacyDocId
+          );
+          if (!existingEntry || isDedicatedDoc || !existingIsDedicated) {
+            appMap[appId] = {
+              docId: docGrant.docId,
+              appId,
+              expiresAt: docGrant.expiresAt,
+              durationUnit: docGrant.durationUnit,
+              durationValue: docGrant.durationValue,
+              pinHash: docGrant.pinHash,
+            };
+            if (appId === 'all') {
+              target.pinHash = docGrant.pinHash;
+            } else if (docGrant.pinHash) {
+              pinMap[appId] = docGrant.pinHash;
+            }
+          }
+        }
+        if (!target.pinHash && cleanIds.length > 0) {
+          target.pinHash = docGrant.pinHash || Object.values(pinMap)[0];
+        }
       }
 
       onData(apps, visibility, appPinHashes, userAccessGrants, deviceLocks);
@@ -323,6 +398,7 @@ export async function grantUserAccessInCloud(input: {
   appIds: string[];
   pinHash?: string;
   baseTime?: number;
+  docId?: string;
 }): Promise<UserAccessGrant> {
   const cleanUsername = normalizeAccessUsername(input.username);
   if (!cleanUsername) {
@@ -330,9 +406,14 @@ export async function grantUserAccessInCloud(input: {
   }
   const safeValue = input.unit === 'lifetime' ? 1 : Math.max(1, Math.round(input.value || 1));
   const expiresAt = calculateExpiresAt(input.unit, safeValue, input.baseTime ?? Date.now());
-  const normalizedAppIds = input.appIds.length > 0 ? input.appIds : ['all'];
+  const normalizedAppIds = input.appIds.filter((id) => id && id !== 'none');
   const cleanPinHash = input.pinHash?.trim() || undefined;
+  const scopedAppId =
+    normalizedAppIds.length === 1 && normalizedAppIds[0] !== 'all' ? normalizedAppIds[0] : undefined;
+  const docId = input.docId || getUserAccessDocId(cleanUsername, scopedAppId);
+
   const grant: UserAccessGrant = {
+    docId,
     username: cleanUsername,
     expiresAt,
     durationUnit: input.unit,
@@ -341,7 +422,6 @@ export async function grantUserAccessInCloud(input: {
     pinHash: cleanPinHash,
   };
 
-  const docId = getUserAccessDocId(cleanUsername);
   const ref = doc(db, COLLECTION_PATH, docId);
   const url = encodeUserAccessUrl(grant);
 
@@ -372,23 +452,89 @@ export async function grantUserAccessInCloud(input: {
 
 export async function updateUserAccessPinInCloud(
   grant: UserAccessGrant,
-  nextPinHash: string
-): Promise<UserAccessGrant> {
+  nextPinHash: string,
+  appId?: string
+): Promise<void> {
   const cleanUsername = normalizeAccessUsername(grant.username);
-  const updated: UserAccessGrant = {
-    ...grant,
-    username: cleanUsername,
-    pinHash: nextPinHash.trim() || undefined,
-  };
-  const docId = getUserAccessDocId(cleanUsername);
+  const cleanPinHash = nextPinHash.trim() || undefined;
+  const legacyDocId = getUserAccessDocId(cleanUsername);
+
+  if (appId && appId !== 'all') {
+    const entry = grant.appGrants?.[appId];
+    const targetDocId = entry?.docId || getUserAccessDocId(cleanUsername, appId);
+
+    if (targetDocId === legacyDocId && grant.appIds.filter((id) => id !== 'all').length > 1) {
+      // Split this app into its own per-app doc and remove it from the legacy shared doc
+      await grantUserAccessInCloud({
+        username: cleanUsername,
+        unit: entry?.durationUnit || grant.durationUnit,
+        value: entry?.durationValue || grant.durationValue,
+        appIds: [appId],
+        pinHash: cleanPinHash,
+        baseTime: entry?.expiresAt || grant.expiresAt,
+        docId: getUserAccessDocId(cleanUsername, appId),
+      });
+      const remainingOnLegacy = grant.appIds.filter(
+        (id) =>
+          id !== appId &&
+          id !== 'all' &&
+          (!grant.appGrants?.[id]?.docId || grant.appGrants[id].docId === legacyDocId)
+      );
+      const legacyRef = doc(db, COLLECTION_PATH, legacyDocId);
+      try {
+        if (remainingOnLegacy.length > 0) {
+          await updateDoc(legacyRef, {
+            url: encodeUserAccessUrl({
+              username: cleanUsername,
+              expiresAt: grant.expiresAt,
+              durationUnit: grant.durationUnit,
+              durationValue: grant.durationValue,
+              appIds: remainingOnLegacy,
+              pinHash: grant.pinHash,
+            }),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await deleteDoc(legacyRef).catch(() => undefined);
+        }
+      } catch {
+        // Ignore if legacy doc update fails
+      }
+      return;
+    }
+
+    const ref = doc(db, COLLECTION_PATH, targetDocId);
+    const url = encodeUserAccessUrl({
+      username: cleanUsername,
+      expiresAt: entry?.expiresAt || grant.expiresAt,
+      durationUnit: entry?.durationUnit || grant.durationUnit,
+      durationValue: entry?.durationValue || grant.durationValue,
+      appIds: [appId],
+      pinHash: cleanPinHash,
+    });
+    try {
+      await updateDoc(ref, { url, updatedAt: serverTimestamp() });
+      return;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `${COLLECTION_PATH}/${targetDocId}`);
+    }
+  }
+
+  const docId = grant.docId || legacyDocId;
   const ref = doc(db, COLLECTION_PATH, docId);
-  const url = encodeUserAccessUrl(updated);
+  const url = encodeUserAccessUrl({
+    username: cleanUsername,
+    expiresAt: grant.expiresAt,
+    durationUnit: grant.durationUnit,
+    durationValue: grant.durationValue,
+    appIds: grant.appIds,
+    pinHash: cleanPinHash,
+  });
   try {
     await updateDoc(ref, {
       url,
       updatedAt: serverTimestamp(),
     });
-    return updated;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `${COLLECTION_PATH}/${docId}`);
   }
@@ -463,15 +609,76 @@ export async function resetUserDeviceLockInCloud(
   }
 }
 
-export async function revokeUserAccessFromCloud(username: string): Promise<void> {
+export async function revokeUserAccessFromCloud(
+  username: string,
+  grant?: UserAccessGrant,
+  appId?: string
+): Promise<void> {
   const cleanUsername = normalizeAccessUsername(username);
   if (!cleanUsername) return;
-  const docId = getUserAccessDocId(cleanUsername);
-  const ref = doc(db, COLLECTION_PATH, docId);
+  const legacyDocId = getUserAccessDocId(cleanUsername);
+
+  if (appId && grant) {
+    const entry = grant.appGrants?.[appId];
+    const targetDocId = entry?.docId || getUserAccessDocId(cleanUsername, appId);
+    if (targetDocId !== legacyDocId) {
+      try {
+        await deleteDoc(doc(db, COLLECTION_PATH, targetDocId));
+        return;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `${COLLECTION_PATH}/${targetDocId}`);
+      }
+    }
+    const remainingOnLegacy = grant.appIds.filter(
+      (id) =>
+        id !== appId &&
+        id !== 'all' &&
+        (!grant.appGrants?.[id]?.docId || grant.appGrants[id].docId === legacyDocId)
+    );
+    const legacyRef = doc(db, COLLECTION_PATH, legacyDocId);
+    if (remainingOnLegacy.length > 0) {
+      try {
+        await updateDoc(legacyRef, {
+          url: encodeUserAccessUrl({
+            username: cleanUsername,
+            expiresAt: grant.expiresAt,
+            durationUnit: grant.durationUnit,
+            durationValue: grant.durationValue,
+            appIds: remainingOnLegacy,
+            pinHash: grant.pinHash,
+          }),
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, `${COLLECTION_PATH}/${legacyDocId}`);
+      }
+    } else {
+      try {
+        await deleteDoc(legacyRef);
+        return;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `${COLLECTION_PATH}/${legacyDocId}`);
+      }
+    }
+  }
+
+  const docIds = new Set<string>([legacyDocId]);
+  if (grant?.docId) docIds.add(grant.docId);
+  if (grant?.appGrants) {
+    for (const entry of Object.values(grant.appGrants)) {
+      if (entry.docId) docIds.add(entry.docId);
+      if (entry.appId && entry.appId !== 'all') {
+        docIds.add(getUserAccessDocId(cleanUsername, entry.appId));
+      }
+    }
+  }
   try {
-    await deleteDoc(ref);
+    await Promise.all(
+      Array.from(docIds).map((id) => deleteDoc(doc(db, COLLECTION_PATH, id)).catch(() => undefined))
+    );
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `${COLLECTION_PATH}/${docId}`);
+    handleFirestoreError(error, OperationType.DELETE, `${COLLECTION_PATH}/${legacyDocId}`);
   }
 }
 

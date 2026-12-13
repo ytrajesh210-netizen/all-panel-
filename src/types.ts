@@ -25,13 +25,25 @@ export interface HubVisibilitySettings {
 
 export type AccessDurationUnit = 'minutes' | 'days' | 'months' | 'lifetime';
 
+export interface UserAppAccessEntry {
+  docId?: string;
+  appId: string;
+  expiresAt: number;
+  durationUnit: AccessDurationUnit;
+  durationValue: number;
+  pinHash?: string;
+}
+
 export interface UserAccessGrant {
+  docId?: string;
   username: string;
   expiresAt: number;
   durationUnit: AccessDurationUnit;
   durationValue: number;
   appIds: string[];
   pinHash?: string;
+  appPinHashes?: Record<string, string>;
+  appGrants?: Record<string, UserAppAccessEntry>;
 }
 
 export interface DeviceLockClaim {

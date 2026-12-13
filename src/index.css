@@ -113,6 +113,33 @@
   }
 }
 
+@keyframes mexiCardUnlockGlow {
+  0% {
+    transform: scale(0.97);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
+  }
+  45% {
+    transform: scale(1.02);
+    box-shadow: 0 0 0 8px rgba(16, 185, 129, 0.12);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 12px rgba(16, 185, 129, 0);
+  }
+}
+
+@keyframes mexiDotWave {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.45);
+  }
+  100% {
+    transform: scale(1.1);
+  }
+}
+
 .animate-mexi-sheet {
   animation: mexiSheetUp 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
@@ -137,13 +164,23 @@
   animation: mexiAppReveal 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+.animate-mexi-card-unlock {
+  animation: mexiCardUnlockGlow 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-mexi-dot-wave {
+  animation: mexiDotWave 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-mexi-sheet,
   .animate-mexi-shake,
   .animate-mexi-unlock,
   .animate-mexi-lock,
   .animate-mexi-ring,
-  .animate-mexi-reveal {
+  .animate-mexi-reveal,
+  .animate-mexi-card-unlock,
+  .animate-mexi-dot-wave {
     animation: none;
   }
 }

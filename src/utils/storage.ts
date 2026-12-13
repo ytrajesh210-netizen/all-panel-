@@ -287,7 +287,13 @@ export function resolveUserPasscodeHash(
   visibility: HubVisibilitySettings
 ): string {
   if (!isOwner || currentUserAccess) {
-    return currentUserAccess?.pinHash || '';
+    if (!currentUserAccess) return '';
+    const perAppPin = currentUserAccess.appPinHashes?.[appId];
+    if (perAppPin) return perAppPin;
+    if (currentUserAccess.appIds.includes('all') || currentUserAccess.appGrants?.['all']) {
+      return currentUserAccess.appGrants?.['all']?.pinHash || currentUserAccess.pinHash || '';
+    }
+    return currentUserAccess.appIds.includes(appId) ? currentUserAccess.pinHash || '' : '';
   }
   return resolvePaidPasscodeHash(appId, appPinHashes, visibility);
 }
@@ -449,6 +455,13 @@ export function saveOwnerAppPinHint(appId: string, pin: string): Record<string, 
   return current;
 }
 
+export function getOwnerUserPinHintKey(username: string, appId?: string): string {
+  const cleanUser = normalizeAccessUsername(username);
+  if (!cleanUser) return '';
+  if (!appId || appId === 'all') return cleanUser;
+  return `${cleanUser}__${appId.trim()}`;
+}
+
 export function loadOwnerUserPins(): Record<string, string> {
   try {
     const raw = localStorage.getItem(KEYS.OWNER_USER_PINS);
@@ -457,7 +470,19 @@ export function loadOwnerUserPins(): Record<string, string> {
     const clean: Record<string, string> = {};
     for (const [k, v] of Object.entries(parsed)) {
       if (typeof v === 'string' && v.trim()) {
-        clean[normalizeAccessUsername(k)] = v.trim();
+        const sepIdx = k.indexOf('__');
+        if (sepIdx > 0) {
+          const userPart = normalizeAccessUsername(k.slice(0, sepIdx));
+          const appPart = k.slice(sepIdx + 2).trim();
+          if (userPart && appPart) {
+            clean[`${userPart}__${appPart}`] = v.trim();
+          }
+        } else {
+          const userPart = normalizeAccessUsername(k);
+          if (userPart) {
+            clean[userPart] = v.trim();
+          }
+        }
       }
     }
     return clean;
@@ -466,14 +491,28 @@ export function loadOwnerUserPins(): Record<string, string> {
   }
 }
 
-export function saveOwnerUserPinHint(username: string, pin: string): Record<string, string> {
-  const cleanUser = normalizeAccessUsername(username);
+export function saveOwnerUserPinHint(
+  username: string,
+  pin: string,
+  appId?: string
+): Record<string, string> {
+  const key = getOwnerUserPinHintKey(username, appId);
   const current = loadOwnerUserPins();
-  if (cleanUser) {
+  if (key) {
     if (pin.trim()) {
-      current[cleanUser] = pin.trim();
+      current[key] = pin.trim();
     } else {
-      delete current[cleanUser];
+      delete current[key];
+    }
+  }
+  if (!appId) {
+    const cleanUser = normalizeAccessUsername(username);
+    if (cleanUser && !pin.trim()) {
+      for (const existingKey of Object.keys(current)) {
+        if (existingKey === cleanUser || existingKey.startsWith(`${cleanUser}__`)) {
+          delete current[existingKey];
+        }
+      }
     }
   }
   try {
