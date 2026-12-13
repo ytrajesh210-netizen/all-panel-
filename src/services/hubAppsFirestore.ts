@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   limit,
   onSnapshot,
   query,
@@ -306,10 +307,15 @@ export function subscribeToHubApps(
             appGrants: {},
           };
           userAccessGrants[uname] = target;
-        } else if (cleanIds.length > 0 && (target.appIds.length === 0 || docGrant.expiresAt > target.expiresAt)) {
-          target.expiresAt = docGrant.expiresAt;
-          target.durationUnit = docGrant.durationUnit;
-          target.durationValue = docGrant.durationValue;
+        } else {
+          if (!isDedicatedDoc && docGrant.docId) {
+            target.docId = docGrant.docId;
+          }
+          if (cleanIds.length > 0 && (target.appIds.length === 0 || docGrant.expiresAt > target.expiresAt)) {
+            target.expiresAt = docGrant.expiresAt;
+            target.durationUnit = docGrant.durationUnit;
+            target.durationValue = docGrant.durationValue;
+          }
         }
 
         const appMap = target.appGrants as Record<string, UserAppAccessEntry>;
@@ -348,7 +354,7 @@ export function subscribeToHubApps(
     },
     (error) => {
       const code = (error as { code?: string })?.code || '';
-      if (code !== 'permission-denied') {
+      if (code !== 'permission-denied' && code !== 'unavailable' && code !== 'cancelled') {
         console.warn('Firestore hub_apps listener fallback:', error);
       }
       onError?.(error);
@@ -513,14 +519,28 @@ export async function updateUserAccessPinInCloud(
       pinHash: cleanPinHash,
     });
     try {
-      await updateDoc(ref, { url, updatedAt: serverTimestamp() });
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        await updateDoc(ref, { url, updatedAt: serverTimestamp() });
+      } else {
+        await setDoc(ref, {
+          id: targetDocId,
+          name: USER_ACCESS_DOC_NAME,
+          url,
+          accentColor: '#10B981',
+          tier: 'paid',
+          isStarter: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
       return;
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `${COLLECTION_PATH}/${targetDocId}`);
     }
   }
 
-  const docId = grant.docId || legacyDocId;
+  const docId = legacyDocId;
   const ref = doc(db, COLLECTION_PATH, docId);
   const url = encodeUserAccessUrl({
     username: cleanUsername,
@@ -531,10 +551,24 @@ export async function updateUserAccessPinInCloud(
     pinHash: cleanPinHash,
   });
   try {
-    await updateDoc(ref, {
-      url,
-      updatedAt: serverTimestamp(),
-    });
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        url,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: docId,
+        name: USER_ACCESS_DOC_NAME,
+        url,
+        accentColor: '#10B981',
+        tier: 'paid',
+        isStarter: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `${COLLECTION_PATH}/${docId}`);
   }
@@ -561,7 +595,7 @@ export async function claimPasscodeDeviceInCloud(
   };
 
   try {
-    const snap = await getDoc(ref);
+    const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
     if (snap.exists()) {
       const data = snap.data();
       const existing = decodeDeviceLockUrl(
@@ -589,6 +623,20 @@ export async function claimPasscodeDeviceInCloud(
     const code = (error as { code?: string })?.code || '';
     const msg = error instanceof Error ? error.message.toLowerCase() : '';
     if (code === 'permission-denied' || msg.includes('permission')) {
+      const serverSnap = await getDocFromServer(ref).catch(() => null);
+      if (serverSnap?.exists()) {
+        const serverData = serverSnap.data();
+        const existing = decodeDeviceLockUrl(
+          typeof serverData?.url === 'string' ? serverData.url : '',
+          lockId
+        );
+        if (existing && existing.deviceId !== nextClaim.deviceId) {
+          return { ok: false, reason: 'other_device' };
+        }
+        if (existing) {
+          return { ok: true, claim: existing };
+        }
+      }
       return { ok: false, reason: 'permission_denied' };
     }
     return { ok: false, reason: 'error' };

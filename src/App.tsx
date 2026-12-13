@@ -123,9 +123,11 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    syncCatalogFromServer();
-    testFirestoreConnection();
-    resolveGoogleRedirectSignIn();
+    void syncCatalogFromServer();
+    void testFirestoreConnection();
+    if (!isAndroidShell) {
+      void resolveGoogleRedirectSignIn();
+    }
 
     const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
@@ -139,6 +141,21 @@ export default function App() {
         });
       }
     });
+
+    return () => {
+      unsubscribeAuth();
+    };
+  }, [isAndroidShell, syncCatalogFromServer]);
+
+  useEffect(() => {
+    if (!authReady || !currentUser) {
+      setCloudApps([]);
+      setAppPinHashes({});
+      setUserAccessGrants({});
+      setDeviceLocks({});
+      setHasCloudSnapshot(false);
+      return;
+    }
 
     const unsubscribeApps = subscribeToHubApps(
       (apps, visibility, nextPinHashes, nextAccessGrants, nextDeviceLocks) => {
@@ -156,10 +173,9 @@ export default function App() {
     );
 
     return () => {
-      unsubscribeAuth();
       unsubscribeApps();
     };
-  }, [syncCatalogFromServer]);
+  }, [authReady, currentUser]);
 
   const currentUsername = normalizeAccessUsername(currentUser?.email || '');
   const currentUserAccess = currentUsername ? userAccessGrants[currentUsername] || null : null;
@@ -291,7 +307,7 @@ export default function App() {
           !isOwner &&
           Boolean(currentUserAccess?.appPinHashes?.[appId] || currentUserAccess?.pinHash);
         const appRevoked = isAppPinRevoked(nextHash);
-        if (!hasPersonalPin || appRevoked) {
+        if (!hasPersonalPin) {
           const hadUnlocked = Boolean(unlockedMap[appId]);
           if (hadUnlocked || appRevoked) {
             removeUnlockedPaidApp(currentUser.uid, appId);

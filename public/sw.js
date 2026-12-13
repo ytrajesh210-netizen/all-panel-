@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mexi-live-v48';
+const CACHE_NAME = 'mexi-live-v50';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -24,14 +24,15 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.includes('/api/') || url.pathname.includes('/assets/aistudio/')) return;
 
-  // Content-hashed Vite JS/CSS bundles: Cache-First for instant startup
+  // Content-hashed Vite JS/CSS bundles: Cache-First for instant startup, never cache HTML error pages
   if (url.pathname.includes('/assets/')) {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
         const cached = await cache.match(req);
         if (cached) return cached;
         const fresh = await fetch(req);
-        if (fresh && fresh.ok) {
+        const contentType = fresh.headers.get('content-type') || '';
+        if (fresh && fresh.ok && !fresh.redirected && !contentType.includes('text/html')) {
           cache.put(req, fresh.clone());
         }
         return fresh;

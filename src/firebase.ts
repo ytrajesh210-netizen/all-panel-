@@ -12,7 +12,7 @@ import {
   updateProfile,
   User,
 } from 'firebase/auth';
-import { doc, getDoc, initializeFirestore } from 'firebase/firestore';
+import { doc, getDocFromServer, initializeFirestore } from 'firebase/firestore';
 
 export const OWNER_EMAIL = 'ytrajesh210@gmail.com';
 export const GOOGLE_WEB_CLIENT_ID = '228364738650-d0muit8c1oudrt79jqp72g2mlbppbh26.apps.googleusercontent.com';
@@ -30,7 +30,7 @@ export const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = initializeFirestore(app, {
-  experimentalForceLongPolling: true,
+  experimentalAutoDetectLongPolling: true,
 });
 
 const googleProvider = new GoogleAuthProvider();
@@ -268,7 +268,7 @@ export async function testFirestoreConnection(): Promise<void> {
     return;
   }
   try {
-    await getDoc(doc(db, 'test', 'connection'));
+    await getDocFromServer(doc(db, 'test', 'connection'));
   } catch {
     // Firestore listener handles offline caching and live reconnects automatically.
   }

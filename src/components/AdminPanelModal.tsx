@@ -144,8 +144,6 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [grantAppPins, setGrantAppPins] = useState<Record<string, string>>({});
   const [grantAllPaid, setGrantAllPaid] = useState(false);
   const [grantAppIds, setGrantAppIds] = useState<string[]>([]);
-  const [editingGrantUsername, setEditingGrantUsername] = useState<string | null>(null);
-  const [editingGrantAppId, setEditingGrantAppId] = useState<string | null>(null);
   const [expandedUsername, setExpandedUsername] = useState<string | null>(null);
   const [inlineUnlockKey, setInlineUnlockKey] = useState<string | null>(null);
   const [inlineUnit, setInlineUnit] = useState<AccessDurationUnit>('days');
@@ -390,8 +388,6 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
           appIds: [],
         });
         setExpandedUsername(cleanUser);
-        setEditingGrantUsername(null);
-        setEditingGrantAppId(null);
         setGrantUsernameInput('');
         setGrantAppIds([]);
         setGrantAppPins({});
@@ -459,8 +455,6 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
         }
         setExpandedUsername(cleanUser);
         triggerRowFlash([`${cleanUser}__all`], 'unlock');
-        setEditingGrantUsername(null);
-        setEditingGrantAppId(null);
         setGrantUsernameInput('');
         setGrantAppIds([]);
         setGrantAppPins({});
@@ -565,8 +559,6 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
         resolvedItems.map((item) => `${cleanUser}__${item.appId}`),
         'unlock'
       );
-      setEditingGrantUsername(null);
-      setEditingGrantAppId(null);
       setGrantUsernameInput('');
       setGrantAppIds([]);
       setGrantAppPins({});
@@ -958,49 +950,13 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                   onSubmit={handleGrantUsernameAccess}
                   className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-3.5 space-y-3"
                 >
-                  {editingGrantUsername && (
-                    <div className="flex items-center justify-between gap-2 rounded-xl bg-amber-500/10 border border-amber-500/30 px-2.5 py-1.5 text-[11px]">
-                      <span className="font-semibold text-amber-300 truncate">
-                        Editing @{editingGrantUsername}
-                        {editingGrantAppId && editingGrantAppId !== 'all'
-                          ? ` · ${mergedApps.find((a) => a.id === editingGrantAppId)?.name || editingGrantAppId}`
-                          : ''}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingGrantUsername(null);
-                          setEditingGrantAppId(null);
-                          setGrantUsernameInput('');
-                          setGrantAppIds([]);
-                          setGrantAppPins({});
-                          setGrantAllPaid(false);
-                          setGrantPinInput(generateRandomSixDigitPin());
-                        }}
-                        className="text-[10.5px] font-semibold text-slate-300 hover:text-white cursor-pointer shrink-0"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  )}
-
                   <div className="flex items-center gap-2">
                     <div className="relative flex-1">
                       <UserCheck className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         type="text"
                         value={grantUsernameInput}
-                        onChange={(e) => {
-                          const nextVal = e.target.value;
-                          setGrantUsernameInput(nextVal);
-                          if (
-                            editingGrantUsername &&
-                            normalizeAccessUsername(nextVal) !== editingGrantUsername
-                          ) {
-                            setEditingGrantUsername(null);
-                            setEditingGrantAppId(null);
-                          }
-                        }}
+                        onChange={(e) => setGrantUsernameInput(e.target.value)}
                         placeholder="Paste @username (e.g. @rahul123)"
                         className="w-full min-h-[38px] pl-8 pr-2.5 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                       />

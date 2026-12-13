@@ -178,7 +178,19 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   const pushedHistoryRef = useRef(false);
   const edgeSwipeStart = useRef<{ x: number; side: 'left' | 'right' } | null>(null);
   const longPressTimer = useRef<number | null>(null);
+  const unlockLaunchTimerRef = useRef<number | null>(null);
   const prevReadyAppIdsRef = useRef<Set<string> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (unlockLaunchTimerRef.current !== null) {
+        window.clearTimeout(unlockLaunchTimerRef.current);
+      }
+      if (longPressTimer.current !== null) {
+        window.clearTimeout(longPressTimer.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setUnlockedApps(loadUnlockedPaidApps(userId));
@@ -187,6 +199,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   }, [userId]);
 
   useEffect(() => {
+    if (!hasCloudSnapshot) return;
     if (isOwner && !currentUserAccess) return;
     const nextUnlocked = loadUnlockedPaidApps(userId);
     let changed = false;
@@ -516,6 +529,10 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   }, []);
 
   const closeUnlockScreen = useCallback(() => {
+    if (unlockLaunchTimerRef.current !== null) {
+      window.clearTimeout(unlockLaunchTimerRef.current);
+      unlockLaunchTimerRef.current = null;
+    }
     setUnlockTargetSite(null);
     setUnlockPin('');
     setUnlockError(null);
@@ -626,9 +643,15 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
         );
         setClaimingDevice(false);
 
-        if (!claimRes.ok && claimRes.reason === 'other_device') {
+        if (!claimRes.ok) {
           setPinShakeAnim(true);
-          setUnlockError('Passcode already locked to another device.');
+          if (claimRes.reason === 'other_device') {
+            setUnlockError('Passcode already locked to another device.');
+          } else if (claimRes.reason === 'permission_denied') {
+            setUnlockError('Publish 1-Device Lock Rules in Admin Panel first.');
+          } else {
+            setUnlockError('Connection error verifying 1-device lock. Try again.');
+          }
           window.setTimeout(() => {
             setUnlockPin('');
             setPinShakeAnim(false);
@@ -647,7 +670,11 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
           });
         }, 1_400);
         setUnlockSuccessAnim(true);
-        window.setTimeout(() => {
+        if (unlockLaunchTimerRef.current !== null) {
+          window.clearTimeout(unlockLaunchTimerRef.current);
+        }
+        unlockLaunchTimerRef.current = window.setTimeout(() => {
+          unlockLaunchTimerRef.current = null;
           closeUnlockScreen();
           launchSiteDirect(siteToOpen);
         }, 760);
@@ -758,6 +785,10 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   };
 
   useEffect(() => {
+    if (!hasCloudSnapshot) {
+      prevReadyAppIdsRef.current = null;
+      return;
+    }
     const readyNow = new Set<string>();
     for (const site of websites) {
       if (site.tier !== 'paid') continue;
@@ -784,7 +815,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
       }
     }
     prevReadyAppIdsRef.current = readyNow;
-  }, [hasTimedAccessForApp, isAppUnlockedForUser, isOwner, nowMs, websites]);
+  }, [hasCloudSnapshot, hasTimedAccessForApp, isAppUnlockedForUser, isOwner, nowMs, websites]);
 
   const renderTile = (site: SavedWebsite, keyPrefix: string = 'grid') => {
     const isFree = site.tier === 'free';
