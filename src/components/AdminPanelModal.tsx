@@ -2,12 +2,10 @@ import React, { useEffect, useState } from 'react';
 import {
   Check,
   ChevronDown,
-  Clock,
   Copy,
   Eye,
   EyeOff,
   KeyRound,
-  LayoutGrid,
   Lock,
   LockOpen,
   Pencil,
@@ -19,6 +17,7 @@ import {
   Smartphone,
   Trash2,
   UserCheck,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -102,7 +101,7 @@ service cloud.firestore {
   }
 }`;
 
-type AdminTab = 'users' | 'apps' | 'visibility';
+type AdminTab = 'add_user' | 'users' | 'apps' | 'visibility';
 
 interface AdminPanelModalProps {
   ownerEmail: string;
@@ -127,7 +126,9 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   onEditApp,
   onClose,
 }) => {
-  const [adminTab, setAdminTab] = useState<AdminTab>('users');
+  const [adminTab, setAdminTab] = useState<AdminTab>(() =>
+    Object.keys(userAccessGrants).length === 0 ? 'add_user' : 'users'
+  );
   const [submitting, setSubmitting] = useState(false);
   const [savingVisibilityKey, setSavingVisibilityKey] = useState<keyof HubVisibilitySettings | null>(
     null
@@ -138,12 +139,6 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [copiedUserPin, setCopiedUserPin] = useState<string | null>(null);
   const [userSearchQuery, setUserSearchQuery] = useState('');
   const [grantUsernameInput, setGrantUsernameInput] = useState('');
-  const [grantDurationUnit, setGrantDurationUnit] = useState<AccessDurationUnit>('days');
-  const [grantDurationValue, setGrantDurationValue] = useState('7');
-  const [grantPinInput, setGrantPinInput] = useState(() => generateRandomSixDigitPin());
-  const [grantAppPins, setGrantAppPins] = useState<Record<string, string>>({});
-  const [grantAllPaid, setGrantAllPaid] = useState(false);
-  const [grantAppIds, setGrantAppIds] = useState<string[]>([]);
   const [expandedUsername, setExpandedUsername] = useState<string | null>(null);
   const [inlineUnlockKey, setInlineUnlockKey] = useState<string | null>(null);
   const [inlineUnit, setInlineUnit] = useState<AccessDurationUnit>('days');
@@ -151,7 +146,6 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [inlinePinInput, setInlinePinInput] = useState('');
   const [recentlyUnlockedKeys, setRecentlyUnlockedKeys] = useState<Record<string, boolean>>({});
   const [recentlyLockedKeys, setRecentlyLockedKeys] = useState<Record<string, boolean>>({});
-  const [appsDropdownOpen, setAppsDropdownOpen] = useState(false);
   const [savingAccessUser, setSavingAccessUser] = useState<string | null>(null);
   const [togglingPinId, setTogglingPinId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -304,53 +298,6 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     return generateRandomSixDigitPin();
   };
 
-  const handleToggleSelectPaidApp = (appId: string) => {
-    if (grantAllPaid) {
-      setGrantAllPaid(false);
-      setGrantAppIds([appId]);
-      setGrantAppPins((prev) => ({
-        ...prev,
-        [appId]: /^\d{6}$/.test(grantPinInput) ? grantPinInput : prev[appId] || generateRandomSixDigitPin(),
-      }));
-      return;
-    }
-
-    const exists = grantAppIds.includes(appId);
-    if (exists) {
-      const nextIds = grantAppIds.filter((id) => id !== appId);
-      setGrantAppIds(nextIds);
-      if (nextIds.length === 1) {
-        const remainingPin = grantAppPins[nextIds[0]];
-        if (remainingPin && /^\d{6}$/.test(remainingPin)) {
-          setGrantPinInput(remainingPin);
-        }
-      }
-      return;
-    }
-
-    const nextIds = [...grantAppIds, appId];
-    setGrantAppIds(nextIds);
-    setGrantAppPins((prev) => {
-      const nextPins = { ...prev };
-      const used = new Set(Object.values(nextPins).filter((p) => /^\d{6}$/.test(p)));
-      if (grantAppIds.length === 1 && /^\d{6}$/.test(grantPinInput)) {
-        nextPins[grantAppIds[0]] = grantPinInput;
-        used.add(grantPinInput);
-      }
-      if (!nextPins[appId] || !/^\d{6}$/.test(nextPins[appId]) || used.has(nextPins[appId])) {
-        nextPins[appId] = generateUniqueSixDigitPin(used);
-      }
-      return nextPins;
-    });
-  };
-
-  const handleSelectGrantUnit = (unit: AccessDurationUnit) => {
-    setGrantDurationUnit(unit);
-    if (unit === 'minutes') setGrantDurationValue('30');
-    else if (unit === 'days') setGrantDurationValue('7');
-    else if (unit === 'months') setGrantDurationValue('1');
-  };
-
   const handleGrantUsernameAccess = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanUser = normalizeAccessUsername(grantUsernameInput);
@@ -358,221 +305,31 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       setErrorMessage('Paste a valid user @username (e.g. @rahul123).');
       return;
     }
-    const parsedValue =
-      grantDurationUnit === 'lifetime' ? 1 : Number.parseInt(grantDurationValue, 10);
-    if (grantDurationUnit !== 'lifetime' && (!Number.isFinite(parsedValue) || parsedValue <= 0)) {
-      setErrorMessage(`Enter valid ${grantDurationUnit} (at least 1).`);
-      return;
-    }
 
     const existingGrant = userAccessGrants[cleanUser];
-
-    if (!grantAllPaid && grantAppIds.length === 0) {
-      if (existingGrant) {
-        setExpandedUsername(cleanUser);
-        setGrantUsernameInput('');
-        setAppsDropdownOpen(false);
-        setErrorMessage(null);
-        setStatusMessage(`Opened @${cleanUser} below — tap Unlock on any app to set a passcode.`);
-        return;
-      }
-
-      setSavingAccessUser(cleanUser);
+    if (existingGrant) {
+      setGrantUsernameInput('');
+      setExpandedUsername(cleanUser);
+      setAdminTab('users');
       setErrorMessage(null);
-      setStatusMessage(null);
-      try {
-        await grantUserAccessInCloud({
-          username: cleanUser,
-          unit: grantDurationUnit,
-          value: parsedValue,
-          appIds: [],
-        });
-        setExpandedUsername(cleanUser);
-        setGrantUsernameInput('');
-        setGrantAppIds([]);
-        setGrantAppPins({});
-        setGrantAllPaid(false);
-        setGrantPinInput(generateRandomSixDigitPin());
-        setAppsDropdownOpen(false);
-        setStatusMessage(
-          `Added @${cleanUser} (all apps locked). Tap @${cleanUser} below to unlock apps & make passcodes.`
-        );
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (msg.toLowerCase().includes('permission')) {
-          setErrorMessage(
-            'Firestore Rules blocked update. Publish the Firestore Rules in Firebase Console first.'
-          );
-        } else {
-          setErrorMessage(`Unable to add @${cleanUser}. Check connection.`);
-        }
-      } finally {
-        setSavingAccessUser(null);
-      }
+      setStatusMessage(`@${cleanUser} is already added — tap any app below to unlock & set a passcode.`);
       return;
-    }
-
-    if (grantAllPaid) {
-      const cleanPin = grantPinInput.trim();
-      if (cleanPin.length > 0 && !/^\d{6}$/.test(cleanPin)) {
-        setErrorMessage('Enter a 6-digit user passcode (0-9) or tap New to generate one.');
-        return;
-      }
-
-      const existingAllEntry = existingGrant?.appGrants?.['all'];
-      const oldHash = existingAllEntry?.pinHash || (existingGrant?.appIds.includes('all') ? existingGrant.pinHash : undefined);
-      let nextPinHash = '';
-      let effectivePlainPin = cleanPin;
-      if (/^\d{6}$/.test(cleanPin)) {
-        nextPinHash = hashPaidPasscode(cleanPin);
-      } else if (oldHash && !isAppPinRevoked(oldHash)) {
-        nextPinHash = oldHash;
-        effectivePlainPin =
-          ownerUserPins[getOwnerUserPinHintKey(cleanUser, 'all')] ||
-          ownerUserPins[cleanUser] ||
-          '';
-      } else {
-        effectivePlainPin = generateRandomSixDigitPin();
-        nextPinHash = hashPaidPasscode(effectivePlainPin);
-      }
-
-      setSavingAccessUser(cleanUser);
-      setErrorMessage(null);
-      setStatusMessage(null);
-      try {
-        if (oldHash && oldHash !== nextPinHash) {
-          await resetUserDeviceLockInCloud(cleanUser, oldHash);
-        }
-        await grantUserAccessInCloud({
-          username: cleanUser,
-          unit: grantDurationUnit,
-          value: parsedValue,
-          appIds: ['all'],
-          pinHash: nextPinHash,
-        });
-        if (effectivePlainPin) {
-          setOwnerUserPins(saveOwnerUserPinHint(cleanUser, effectivePlainPin, 'all'));
-        }
-        setExpandedUsername(cleanUser);
-        triggerRowFlash([`${cleanUser}__all`], 'unlock');
-        setGrantUsernameInput('');
-        setGrantAppIds([]);
-        setGrantAppPins({});
-        setGrantAllPaid(false);
-        setGrantPinInput(generateRandomSixDigitPin());
-        setAppsDropdownOpen(false);
-        const pinNote = effectivePlainPin ? ` • PIN: ${effectivePlainPin}` : '';
-        setStatusMessage(
-          grantDurationUnit === 'lifetime'
-            ? `@${cleanUser} granted Lifetime access • All Paid${pinNote}`
-            : `@${cleanUser} granted ${parsedValue} ${grantDurationUnit} access • All Paid${pinNote}`
-        );
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (msg.toLowerCase().includes('permission')) {
-          setErrorMessage(
-            'Firestore Rules blocked update. Publish the Firestore Rules in Firebase Console first.'
-          );
-        } else {
-          setErrorMessage(`Unable to grant access to @${cleanUser}. Check connection.`);
-        }
-      } finally {
-        setSavingAccessUser(null);
-      }
-      return;
-    }
-
-    const uniqueSelectedIds = Array.from(new Set(grantAppIds));
-    const pinsUsed = new Set<string>();
-    const resolvedItems: Array<{
-      appId: string;
-      appName: string;
-      pinHash: string;
-      plainPin: string;
-      oldPinHash?: string;
-    }> = [];
-
-    for (const appId of uniqueSelectedIds) {
-      const appName = mergedApps.find((a) => a.id === appId)?.name || appId;
-      const rawPin =
-        uniqueSelectedIds.length === 1
-          ? grantPinInput.trim()
-          : (grantAppPins[appId] || '').trim();
-      if (rawPin.length > 0 && !/^\d{6}$/.test(rawPin)) {
-        setErrorMessage(`Enter a valid 6-digit passcode for "${appName}" or tap New.`);
-        return;
-      }
-
-      const existingEntry = existingGrant?.appGrants?.[appId];
-      const oldPinHash =
-        existingEntry?.pinHash ||
-        existingGrant?.appPinHashes?.[appId] ||
-        (existingGrant?.appIds.includes(appId) ? existingGrant.pinHash : undefined);
-      const existingHint =
-        ownerUserPins[getOwnerUserPinHintKey(cleanUser, appId)] ||
-        (existingGrant && existingGrant.appIds.length === 1 ? ownerUserPins[cleanUser] : '') ||
-        '';
-
-      let pinHash = '';
-      let plainPin = rawPin;
-      if (/^\d{6}$/.test(rawPin)) {
-        pinHash = hashPaidPasscode(rawPin);
-      } else if (oldPinHash && !isAppPinRevoked(oldPinHash)) {
-        pinHash = oldPinHash;
-        plainPin = existingHint;
-      } else {
-        plainPin = generateUniqueSixDigitPin(pinsUsed);
-        pinHash = hashPaidPasscode(plainPin);
-      }
-      if (plainPin) pinsUsed.add(plainPin);
-      resolvedItems.push({ appId, appName, pinHash, plainPin, oldPinHash });
     }
 
     setSavingAccessUser(cleanUser);
     setErrorMessage(null);
     setStatusMessage(null);
-
     try {
-      for (const item of resolvedItems) {
-        if (item.oldPinHash && item.oldPinHash !== item.pinHash) {
-          const sharedElsewhere = Object.values(existingGrant?.appGrants || {}).some(
-            (e) => e.appId !== item.appId && e.pinHash === item.oldPinHash
-          );
-          if (!sharedElsewhere) {
-            await resetUserDeviceLockInCloud(cleanUser, item.oldPinHash);
-          }
-        }
-        await grantUserAccessInCloud({
-          username: cleanUser,
-          unit: grantDurationUnit,
-          value: parsedValue,
-          appIds: [item.appId],
-          pinHash: item.pinHash,
-        });
-        if (item.plainPin) {
-          setOwnerUserPins(saveOwnerUserPinHint(cleanUser, item.plainPin, item.appId));
-        }
-      }
-
-      setExpandedUsername(cleanUser);
-      triggerRowFlash(
-        resolvedItems.map((item) => `${cleanUser}__${item.appId}`),
-        'unlock'
-      );
+      await grantUserAccessInCloud({
+        username: cleanUser,
+        unit: 'days',
+        value: 7,
+        appIds: [],
+      });
       setGrantUsernameInput('');
-      setGrantAppIds([]);
-      setGrantAppPins({});
-      setGrantAllPaid(false);
-      setGrantPinInput(generateRandomSixDigitPin());
-      setAppsDropdownOpen(false);
-
-      const summaryParts = resolvedItems.map((item) =>
-        item.plainPin ? `${item.appName} (${item.plainPin})` : item.appName
-      );
+      setExpandedUsername(null);
       setStatusMessage(
-        grantDurationUnit === 'lifetime'
-          ? `@${cleanUser} granted Lifetime access • ${summaryParts.join(', ')}`
-          : `@${cleanUser} granted ${parsedValue} ${grantDurationUnit} • ${summaryParts.join(', ')}`
+        `Added @${cleanUser} (all apps locked). Open Users tab & tap @${cleanUser} to give access.`
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -581,7 +338,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
           'Firestore Rules blocked update. Publish the Firestore Rules in Firebase Console first.'
         );
       } else {
-        setErrorMessage(`Unable to grant access to @${cleanUser}. Check connection.`);
+        setErrorMessage(`Unable to add @${cleanUser}. Check connection.`);
       }
     } finally {
       setSavingAccessUser(null);
@@ -882,9 +639,10 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
         {/* Dedicated Admin Sections Switcher */}
         <div className="px-5 pt-3 pb-2 border-b border-slate-200 dark:border-[#282E3D] shrink-0">
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0A0C10]">
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0A0C10] overflow-x-auto">
             {(
               [
+                { id: 'add_user', label: 'Add Username' },
                 { id: 'users', label: `Users (${accessGrantsList.length})` },
                 { id: 'apps', label: `Apps (${cloudApps.length})` },
                 { id: 'visibility', label: 'Visibility' },
@@ -893,8 +651,11 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setAdminTab(tab.id)}
-                className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                onClick={() => {
+                  setAdminTab(tab.id);
+                  setErrorMessage(null);
+                }}
+                className={`flex-1 min-w-fit min-h-[36px] px-2 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   adminTab === tab.id
                     ? 'bg-white dark:bg-[#1B202B] text-slate-900 dark:text-white shadow-xs'
                     : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -932,6 +693,72 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
             </div>
           )}
 
+          {/* Add Username Section */}
+          {adminTab === 'add_user' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
+                  <UserPlus className="w-3.5 h-3.5 text-emerald-400" />
+                  Add Username
+                </span>
+                <span className="text-[10.5px] font-medium text-amber-400 shrink-0">
+                  Apps start Locked
+                </span>
+              </div>
+
+              <form
+                onSubmit={handleGrantUsernameAccess}
+                className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-emerald-500/35 p-4 space-y-3"
+              >
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 block">
+                    User @username
+                  </label>
+                  <div className="relative">
+                    <UserCheck className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={grantUsernameInput}
+                      onChange={(e) => setGrantUsernameInput(e.target.value)}
+                      placeholder="Paste @username (e.g. @rahul123)"
+                      className="w-full min-h-[42px] pl-9 pr-3 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={Boolean(savingAccessUser)}
+                  className="w-full min-h-[42px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  {savingAccessUser ? 'Adding User...' : 'Add Username'}
+                </button>
+              </form>
+
+              <div className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-3.5 space-y-2.5">
+                <div className="text-[11px] font-medium text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Add any user&apos;s <span className="font-semibold text-emerald-400">@username</span> here, then open{' '}
+                  <span className="font-semibold text-slate-900 dark:text-white">Users ({accessGrantsList.length})</span>{' '}
+                  and tap that username to unlock apps &amp; create 6-digit passcodes.
+                </div>
+                {accessGrantsList.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdminTab('users');
+                      setErrorMessage(null);
+                    }}
+                    className="w-full min-h-[38px] rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] hover:border-emerald-500/40 text-xs font-semibold text-emerald-400 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    Go to Users ({accessGrantsList.length})
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Dedicated Per-User Access Section */}
           {adminTab === 'users' && (
             <div className="space-y-4">
@@ -939,379 +766,11 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
                     <Users className="w-3.5 h-3.5 text-emerald-400" />
-                    User Access by @username
+                    Users ({accessGrantsList.length})
                   </span>
-                  <span className="text-[11px] font-medium text-emerald-400">
-                    Multi-App · 1 Device
+                  <span className="text-[10.5px] font-medium text-emerald-400 shrink-0">
+                    1 Device · Multi-App
                   </span>
-                </div>
-
-                <form
-                  onSubmit={handleGrantUsernameAccess}
-                  className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-3.5 space-y-3"
-                >
-                  <div className="flex items-center gap-2">
-                    <div className="relative flex-1">
-                      <UserCheck className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        type="text"
-                        value={grantUsernameInput}
-                        onChange={(e) => setGrantUsernameInput(e.target.value)}
-                        placeholder="Paste @username (e.g. @rahul123)"
-                        className="w-full min-h-[38px] pl-8 pr-2.5 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                      />
-                    </div>
-                    {grantDurationUnit !== 'lifetime' && (
-                      <div className="relative w-20">
-                        <Clock className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          type="number"
-                          min={1}
-                          max={
-                            grantDurationUnit === 'minutes'
-                              ? 525600
-                              : grantDurationUnit === 'months'
-                                ? 120
-                                : 3650
-                          }
-                          value={grantDurationValue}
-                          onChange={(e) => setGrantDurationValue(e.target.value)}
-                          aria-label="Duration value"
-                          className="w-full min-h-[38px] pl-6 pr-2 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500 tabular-nums"
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D]">
-                    {(
-                      [
-                        { id: 'minutes', label: 'Minutes' },
-                        { id: 'days', label: 'Days' },
-                        { id: 'months', label: 'Months' },
-                        { id: 'lifetime', label: 'Lifetime' },
-                      ] as Array<{ id: AccessDurationUnit; label: string }>
-                    ).map((u) => (
-                      <button
-                        key={u.id}
-                        type="button"
-                        onClick={() => handleSelectGrantUnit(u.id)}
-                        className={`min-h-[32px] rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
-                          grantDurationUnit === u.id
-                            ? 'bg-emerald-500 text-black'
-                            : 'text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                        }`}
-                      >
-                        {u.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    {grantDurationUnit === 'lifetime' ? (
-                      <span className="text-[11px] font-medium text-emerald-400">
-                        Never expires · Unlimited access
-                      </span>
-                    ) : (
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        {(grantDurationUnit === 'minutes'
-                          ? [
-                              { v: '10', l: '10m' },
-                              { v: '30', l: '30m' },
-                              { v: '60', l: '60m' },
-                              { v: '120', l: '120m' },
-                            ]
-                          : grantDurationUnit === 'months'
-                            ? [
-                                { v: '1', l: '1mo' },
-                                { v: '3', l: '3mo' },
-                                { v: '6', l: '6mo' },
-                                { v: '12', l: '12mo' },
-                              ]
-                            : [
-                                { v: '1', l: '1d' },
-                                { v: '7', l: '7d' },
-                                { v: '15', l: '15d' },
-                                { v: '30', l: '30d' },
-                              ]
-                        ).map((preset) => (
-                          <button
-                            key={preset.v}
-                            type="button"
-                            onClick={() => setGrantDurationValue(preset.v)}
-                            className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold transition-colors cursor-pointer tabular-nums ${
-                              grantDurationValue === preset.v
-                                ? 'bg-emerald-500 text-black'
-                                : 'bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-slate-500 dark:text-slate-300'
-                            }`}
-                          >
-                            {preset.l}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Clickable Expandable Paid Apps Section above Passcode */}
-                  <div className="rounded-2xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] overflow-hidden">
-                    <button
-                      type="button"
-                      onClick={() => setAppsDropdownOpen((open) => !open)}
-                      className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-50 dark:hover:bg-[#1A1F2B] transition-colors cursor-pointer"
-                      aria-expanded={appsDropdownOpen}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-7 h-7 rounded-lg bg-violet-500/15 text-violet-400 flex items-center justify-center shrink-0">
-                          <LayoutGrid className="w-3.5 h-3.5" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-[11px] font-bold text-slate-900 dark:text-slate-100">
-                            Optional: Select Paid Apps ({paidAppsList.length})
-                          </div>
-                          <div className="text-[10.5px] font-medium text-emerald-400 truncate">
-                            {grantAllPaid
-                              ? 'All Paid (Current + Future)'
-                              : grantAppIds.length === 0
-                                ? 'All apps start Locked · tap user below to unlock'
-                                : grantAppIds
-                                    .map((id) => paidAppsList.find((a) => a.id === id)?.name || id)
-                                    .join(', ')}
-                          </div>
-                        </div>
-                      </div>
-                      <ChevronDown
-                        className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${
-                          appsDropdownOpen ? 'rotate-180 text-violet-400' : ''
-                        }`}
-                      />
-                    </button>
-
-                    {appsDropdownOpen && (
-                      <div className="p-2.5 pt-2 border-t border-slate-200 dark:border-[#282E3D] bg-slate-50/70 dark:bg-[#0D1017] space-y-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setGrantAllPaid(true);
-                            setGrantAppIds([]);
-                            setGrantAppPins({});
-                          }}
-                          className={`w-full rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
-                            grantAllPaid
-                              ? 'bg-emerald-500/15 border border-emerald-500/40'
-                              : 'bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] hover:border-emerald-500/40'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                              All Paid Apps (Current + Future)
-                            </div>
-                            <div className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
-                              Auto-includes apps you add later
-                            </div>
-                          </div>
-                          <span
-                            className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${
-                              grantAllPaid
-                                ? 'bg-emerald-500 text-black'
-                                : 'border border-slate-400/50 dark:border-slate-600'
-                            }`}
-                          >
-                            {grantAllPaid && <Check className="w-3.5 h-3.5" />}
-                          </span>
-                        </button>
-
-                        <div className="max-h-44 overflow-y-auto space-y-1.5 pr-0.5">
-                          {paidAppsList.length === 0 ? (
-                            <div className="rounded-xl bg-white dark:bg-[#14171F] border border-dashed border-slate-300 dark:border-[#282E3D] px-3 py-2.5 text-[11px] text-slate-500 dark:text-slate-400 text-center">
-                              No Paid apps yet. Future Paid apps you add via + will show here.
-                            </div>
-                          ) : (
-                            paidAppsList.map((app) => {
-                              const selected = !grantAllPaid && grantAppIds.includes(app.id);
-                              return (
-                                <button
-                                  key={app.id}
-                                  type="button"
-                                  onClick={() => handleToggleSelectPaidApp(app.id)}
-                                  className={`w-full rounded-xl px-2.5 py-2 flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
-                                    selected
-                                      ? 'bg-violet-600/20 border border-violet-500/50'
-                                      : 'bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] hover:border-violet-500/40'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    <div
-                                      className="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold shrink-0"
-                                      style={{
-                                        backgroundColor: `${app.accentColor}22`,
-                                        color: app.accentColor,
-                                      }}
-                                    >
-                                      {app.name.charAt(0).toUpperCase()}
-                                    </div>
-                                    <div className="min-w-0">
-                                      <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                                        {app.name}
-                                      </div>
-                                      <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                                        {extractDomainLabel(app.url)}
-                                      </div>
-                                    </div>
-                                  </div>
-
-                                  <span
-                                    className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${
-                                      selected
-                                        ? 'bg-violet-600 text-white'
-                                        : 'border border-slate-400/50 dark:border-slate-600'
-                                    }`}
-                                  >
-                                    {selected && <Check className="w-3.5 h-3.5" />}
-                                  </span>
-                                </button>
-                              );
-                            })
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {grantAllPaid || grantAppIds.length === 1 ? (
-                    <div className="rounded-xl bg-violet-500/10 border border-violet-500/30 p-2.5 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-semibold text-violet-300 inline-flex items-center gap-1.5">
-                          <Lock className="w-3 h-3" />
-                          User 6-Digit Passcode
-                        </span>
-                        <span className="text-[10px] text-violet-300/80">Unique to this app</span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <div className="relative flex-1">
-                          <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            value={grantPinInput}
-                            onChange={(e) => {
-                              const val = e.target.value.replace(/\D/g, '').slice(0, 6);
-                              setGrantPinInput(val);
-                              if (!grantAllPaid && grantAppIds.length === 1) {
-                                setGrantAppPins((prev) => ({ ...prev, [grantAppIds[0]]: val }));
-                              }
-                            }}
-                            placeholder="6-digit PIN"
-                            maxLength={6}
-                            className="w-full min-h-[36px] pl-8 pr-2 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs font-semibold tracking-widest text-slate-900 dark:text-slate-100 placeholder:tracking-normal placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-600"
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const nextPin = generateRandomSixDigitPin();
-                            setGrantPinInput(nextPin);
-                            if (!grantAllPaid && grantAppIds.length === 1) {
-                              setGrantAppPins((prev) => ({ ...prev, [grantAppIds[0]]: nextPin }));
-                            }
-                          }}
-                          title="Generate unique 6-digit PIN"
-                          className="min-h-[36px] px-2.5 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-violet-400 inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <RefreshCw className="w-3.5 h-3.5" />
-                          New
-                        </button>
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {!grantAllPaid && grantAppIds.length >= 2 && (
-                    <div className="rounded-xl bg-violet-500/10 border border-violet-500/30 p-2.5 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-semibold text-violet-300 inline-flex items-center gap-1.5">
-                          <Lock className="w-3 h-3" />
-                          Separate 6-Digit Passcodes
-                        </span>
-                        <span className="text-[10px] text-violet-300/80">1 unique PIN per app</span>
-                      </div>
-                      <div className="space-y-2">
-                        {grantAppIds.map((appId) => {
-                          const appItem = mergedApps.find((a) => a.id === appId);
-                          const appName = appItem?.name || appId;
-                          const pinValue = grantAppPins[appId] || '';
-                          return (
-                            <div key={appId} className="space-y-1">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate">
-                                  {appName}
-                                </span>
-                                <span className="text-[10px] text-slate-400 shrink-0">
-                                  Separate PIN
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-1.5">
-                                <div className="relative flex-1">
-                                  <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                                  <input
-                                    type="text"
-                                    inputMode="numeric"
-                                    value={pinValue}
-                                    onChange={(e) => {
-                                      const val = e.target.value.replace(/\D/g, '').slice(0, 6);
-                                      setGrantAppPins((prev) => ({ ...prev, [appId]: val }));
-                                    }}
-                                    placeholder={`6-digit PIN for ${appName}`}
-                                    maxLength={6}
-                                    className="w-full min-h-[34px] pl-8 pr-2 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs font-semibold tracking-widest text-slate-900 dark:text-slate-100 placeholder:tracking-normal placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-600"
-                                  />
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const used = new Set(
-                                      Object.entries(grantAppPins)
-                                        .filter(([id, val]) => id !== appId && /^\d{6}$/.test(val))
-                                        .map(([, val]) => val)
-                                    );
-                                    setGrantAppPins((prev) => ({
-                                      ...prev,
-                                      [appId]: generateUniqueSixDigitPin(used),
-                                    }));
-                                  }}
-                                  title={`Generate new PIN for ${appName}`}
-                                  className="min-h-[34px] px-2.5 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-violet-400 inline-flex items-center gap-1 cursor-pointer"
-                                >
-                                  <RefreshCw className="w-3 h-3" />
-                                  New
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={Boolean(savingAccessUser)}
-                    className="w-full min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer transition-colors"
-                  >
-                    {savingAccessUser
-                      ? 'Saving User...'
-                      : !grantAllPaid && grantAppIds.length === 0
-                        ? 'Add User (Apps Start Locked)'
-                        : 'Grant User Access'}
-                  </button>
-                </form>
-              </div>
-
-              {/* Per-User Separate Directory */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Approved Users ({accessGrantsList.length})
-                  </span>
-                  <span className="text-[11px] text-slate-400">Tap user to unlock apps</span>
                 </div>
 
                 {accessGrantsList.length > 2 && (
@@ -1330,7 +789,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                 {filteredGrants.length === 0 ? (
                   <div className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-4 text-xs text-slate-500 dark:text-slate-400 text-center">
                     {accessGrantsList.length === 0
-                      ? 'No users added yet. Paste a user @username above to add them — then tap the user to unlock apps & set passcodes.'
+                      ? 'No users added yet. Open Add Username tab on the left to add a @username — then tap the user here to unlock apps & set passcodes.'
                       : 'No matching username found.'}
                   </div>
                 ) : (
