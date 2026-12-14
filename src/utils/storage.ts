@@ -599,3 +599,124 @@ export function loadProfile(): UserProfile {
 export function saveProfile(profile: UserProfile): void {
   localStorage.setItem(KEYS.PROFILE, JSON.stringify(profile));
 }
+
+export interface StoredAuthHint {
+  uid: string;
+  email: string;
+  displayName: string;
+  emailVerified: boolean;
+}
+
+const INSTANT_KEYS = {
+  AUTH_HINT: 'mexi_auth_hint_v1',
+  CLOUD_HUB: 'mexi_cloud_hub_cache_v1',
+  COMMUNITY: 'mexi_community_cache_v1',
+};
+
+export function loadAuthHint(): StoredAuthHint | null {
+  try {
+    const raw = localStorage.getItem(INSTANT_KEYS.AUTH_HINT);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredAuthHint>;
+    if (!parsed || typeof parsed.uid !== 'string' || !parsed.uid) return null;
+    return {
+      uid: parsed.uid,
+      email: typeof parsed.email === 'string' ? parsed.email : '',
+      displayName: typeof parsed.displayName === 'string' ? parsed.displayName : '',
+      emailVerified: Boolean(parsed.emailVerified),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveAuthHint(hint: StoredAuthHint | null): void {
+  try {
+    if (!hint) {
+      localStorage.removeItem(INSTANT_KEYS.AUTH_HINT);
+      return;
+    }
+    localStorage.setItem(INSTANT_KEYS.AUTH_HINT, JSON.stringify(hint));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export interface CachedCloudHubSnapshot {
+  apps: SavedWebsite[];
+  appPinHashes: Record<string, string>;
+  userAccessGrants: Record<string, UserAccessGrant>;
+}
+
+export function loadCloudHubSnapshotCache(): CachedCloudHubSnapshot {
+  try {
+    const raw = localStorage.getItem(INSTANT_KEYS.CLOUD_HUB);
+    if (!raw) return { apps: [], appPinHashes: {}, userAccessGrants: {} };
+    const parsed = JSON.parse(raw) as Partial<CachedCloudHubSnapshot>;
+    return {
+      apps: Array.isArray(parsed.apps) ? parsed.apps : [],
+      appPinHashes:
+        parsed.appPinHashes && typeof parsed.appPinHashes === 'object' ? parsed.appPinHashes : {},
+      userAccessGrants:
+        parsed.userAccessGrants && typeof parsed.userAccessGrants === 'object'
+          ? parsed.userAccessGrants
+          : {},
+    };
+  } catch {
+    return { apps: [], appPinHashes: {}, userAccessGrants: {} };
+  }
+}
+
+export function saveCloudHubSnapshotCache(snapshot: CachedCloudHubSnapshot): void {
+  try {
+    localStorage.setItem(INSTANT_KEYS.CLOUD_HUB, JSON.stringify(snapshot));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export interface CachedCommunitySnapshot {
+  users: import('../types').CommunityUser[];
+  posts: import('../types').CommunityPost[];
+  follows: import('../types').CommunityFollow[];
+  likes: import('../types').CommunityReaction[];
+  saves: import('../types').CommunityReaction[];
+}
+
+export function loadCommunitySnapshotCache(): CachedCommunitySnapshot {
+  try {
+    const raw = localStorage.getItem(INSTANT_KEYS.COMMUNITY);
+    if (!raw) return { users: [], posts: [], follows: [], likes: [], saves: [] };
+    const parsed = JSON.parse(raw) as Partial<CachedCommunitySnapshot>;
+    return {
+      users: Array.isArray(parsed.users) ? parsed.users : [],
+      posts: Array.isArray(parsed.posts) ? parsed.posts : [],
+      follows: Array.isArray(parsed.follows) ? parsed.follows : [],
+      likes: Array.isArray(parsed.likes) ? parsed.likes : [],
+      saves: Array.isArray(parsed.saves) ? parsed.saves : [],
+    };
+  } catch {
+    return { users: [], posts: [], follows: [], likes: [], saves: [] };
+  }
+}
+
+export function saveCommunitySnapshotCache(snapshot: CachedCommunitySnapshot): void {
+  try {
+    localStorage.setItem(INSTANT_KEYS.COMMUNITY, JSON.stringify(snapshot));
+  } catch {
+    // If base64 post images exceed localStorage quota, cache text/metadata only
+    try {
+      const compactPosts = snapshot.posts.slice(0, 30).map((p) => ({
+        ...p,
+        imageDataUrl: undefined,
+      }));
+      localStorage.setItem(
+        INSTANT_KEYS.COMMUNITY,
+        JSON.stringify({ ...snapshot, posts: compactPosts })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+}
+

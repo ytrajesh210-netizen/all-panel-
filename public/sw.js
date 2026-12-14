@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mexi-live-v55';
+const CACHE_NAME = 'mexi-live-v61';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -41,7 +41,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // hub-apps.json: Network-First with fast 800ms cache fallback
+  // hub-apps.json: Fast network race (300ms) with instant cache fallback
   if (url.pathname.endsWith('/hub-apps.json')) {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
@@ -64,7 +64,7 @@ self.addEventListener('fetch', (event) => {
         }
 
         const timeoutPromise = new Promise((resolve) => {
-          setTimeout(() => resolve(null), 800);
+          setTimeout(() => resolve(null), 300);
         });
         const winner = await Promise.race([networkPromise, timeoutPromise]);
         return winner || cached;
@@ -73,21 +73,26 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // HTML / app shell: pure Network-First (only use cache when offline so HTML & asset hashes always match)
+  // HTML / app shell: Stale-While-Revalidate (0ms instant cached boot when available, background refresh for next open)
   event.respondWith(
     caches.open(CACHE_NAME).then(async (cache) => {
-      try {
-        const fresh = await fetch(req, { cache: 'no-store' });
-        if (fresh && fresh.ok) {
-          cache.put(req, fresh.clone());
+      const cached = await cache.match(req);
+      const networkPromise = fetch(req, { cache: 'no-store' })
+        .then((fresh) => {
+          if (fresh && fresh.ok) {
+            cache.put(req, fresh.clone());
+          }
           return fresh;
-        }
-        const cached = await cache.match(req);
-        return cached || fresh;
-      } catch {
-        const cached = await cache.match(req);
-        return cached || new Response('Offline', { status: 503 });
+        })
+        .catch(() => null);
+
+      if (cached) {
+        event.waitUntil(networkPromise);
+        return cached;
       }
+
+      const fresh = await networkPromise;
+      return fresh || new Response('Offline', { status: 503 });
     })
   );
 });

@@ -45,12 +45,221 @@
         }
       },
       "required": ["id", "name", "url", "accentColor", "tier", "isStarter", "updatedAt"]
+    },
+    "CommunityUser": {
+      "title": "CommunityUser",
+      "description": "Public community profile card (no email or PII) used for Followers, Following, and Friends.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "avatarColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "username", "displayName", "avatarColor", "bio", "updatedAt"]
+    },
+    "CommunityPost": {
+      "title": "CommunityPost",
+      "description": "A photo or text update published to the Mexi Home community feed.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorUsername": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "authorAvatarColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "imageDataUrl": {
+          "type": "string",
+          "maxLength": 220000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "authorUid",
+        "authorUsername",
+        "authorName",
+        "authorAvatarColor",
+        "text",
+        "imageDataUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CommunityFollow": {
+      "title": "CommunityFollow",
+      "description": "Directed follow relationship between two users; mutual follows form Friends.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 260,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "followerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "followerUsername": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "followerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "targetUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetUsername": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "targetName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "followerUid",
+        "followerUsername",
+        "followerName",
+        "targetUid",
+        "targetUsername",
+        "targetName",
+        "createdAt"
+      ]
+    },
+    "CommunityReaction": {
+      "title": "CommunityReaction",
+      "description": "A user like or bookmark/save action on a community post.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 260,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "postId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "postId", "uid", "createdAt"]
     }
   },
   "firestore": {
     "/hub_apps/{appId}": {
       "schema": { "$ref": "#/entities/HubApp" },
       "description": "Publicly readable catalog of Free & Paid websites managed exclusively by the owner."
+    },
+    "/community_users/{userId}": {
+      "schema": { "$ref": "#/entities/CommunityUser" },
+      "description": "Public member profiles for the Mexi community feed and follow graph."
+    },
+    "/community_posts/{postId}": {
+      "schema": { "$ref": "#/entities/CommunityPost" },
+      "description": "Community feed posts published by authenticated Mexi users."
+    },
+    "/community_follows/{followId}": {
+      "schema": { "$ref": "#/entities/CommunityFollow" },
+      "description": "Follower-following links powering Followers, Following, and Friends counts."
+    },
+    "/community_likes/{likeId}": {
+      "schema": { "$ref": "#/entities/CommunityReaction" },
+      "description": "Post likes created and removed by authenticated users."
+    },
+    "/community_saves/{saveId}": {
+      "schema": { "$ref": "#/entities/CommunityReaction" },
+      "description": "Bookmarked/saved community posts for each user."
     }
   }
 }

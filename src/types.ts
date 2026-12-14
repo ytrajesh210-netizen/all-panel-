@@ -76,6 +76,44 @@ export interface AndroidFileEntry {
   content: string | null;
 }
 
+export interface CommunityUser {
+  uid: string;
+  username: string;
+  displayName: string;
+  avatarColor: string;
+  bio: string;
+  updatedAt: number;
+}
+
+export interface CommunityPost {
+  id: string;
+  authorUid: string;
+  authorUsername: string;
+  authorName: string;
+  authorAvatarColor: string;
+  text: string;
+  imageDataUrl?: string;
+  createdAt: number;
+}
+
+export interface CommunityFollow {
+  id: string;
+  followerUid: string;
+  followerUsername: string;
+  followerName: string;
+  targetUid: string;
+  targetUsername: string;
+  targetName: string;
+  createdAt: number;
+}
+
+export interface CommunityReaction {
+  id: string;
+  postId: string;
+  uid: string;
+  createdAt: number;
+}
+
 declare global {
   interface Window {
     MexiNative?: {

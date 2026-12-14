@@ -1,419 +1,855 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
-  ArrowUpDown,
-  Check,
-  Coins,
-  Copy,
-  HardDrive,
-  Ruler,
-  Scale,
-  Thermometer,
-  Clock,
+  BadgeCheck,
+  Bookmark,
+  Heart,
+  ImagePlus,
+  Loader2,
+  Plus,
+  Search,
+  Send,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  Users,
+  X,
 } from 'lucide-react';
+import {
+  CommunityFollow,
+  CommunityPost,
+  CommunityReaction,
+  CommunityUser,
+  UserAccessGrant,
+} from '../types';
+import {
+  compressImageFileToDataUrl,
+  isPermissionDeniedError,
+} from '../services/communityFirestore';
+import { normalizeAccessUsername } from '../utils/storage';
 
-type ConverterCategory = 'currency' | 'length' | 'weight' | 'temperature' | 'data' | 'time';
-
-interface UnitOption {
-  code: string;
-  label: string;
-  factor?: number; // Relative to base unit
+interface HomeViewProps {
+  currentUid: string;
+  currentUsername: string;
+  currentDisplayName: string;
+  currentAvatarColor: string;
+  isOwner: boolean;
+  users: CommunityUser[];
+  userAccessGrants: Record<string, UserAccessGrant>;
+  posts: CommunityPost[];
+  follows: CommunityFollow[];
+  likes: CommunityReaction[];
+  saves: CommunityReaction[];
+  permissionError: boolean;
+  onPublishPost: (input: { text: string; imageDataUrl?: string }) => Promise<void>;
+  onDeletePost: (postId: string) => Promise<void>;
+  onToggleFollow: (target: {
+    uid: string;
+    username: string;
+    displayName: string;
+  }) => Promise<void>;
+  onToggleLike: (postId: string) => Promise<void>;
+  onToggleSave: (postId: string) => Promise<void>;
+  onOpenProfileTab?: () => void;
 }
 
-const CATEGORIES: Array<{
-  id: ConverterCategory;
-  label: string;
-  Icon: React.ComponentType<{ className?: string }>;
-}> = [
-  { id: 'currency', label: 'Currency', Icon: Coins },
-  { id: 'length', label: 'Length', Icon: Ruler },
-  { id: 'weight', label: 'Weight', Icon: Scale },
-  { id: 'temperature', label: 'Temp', Icon: Thermometer },
-  { id: 'data', label: 'Data', Icon: HardDrive },
-  { id: 'time', label: 'Time', Icon: Clock },
-];
+type FeedFilterTab = 'all' | 'following' | 'people';
 
-// Fallback rates relative to 1 USD (updated live from open.er-api.com when online)
-const DEFAULT_USD_RATES: Record<string, number> = {
-  USD: 1,
-  INR: 85.4,
-  EUR: 0.92,
-  GBP: 0.79,
-  AED: 3.67,
-  JPY: 152.3,
-  CAD: 1.41,
-  AUD: 1.54,
-  SGD: 1.34,
-  SAR: 3.75,
-};
-
-const CURRENCY_UNITS: UnitOption[] = [
-  { code: 'USD', label: 'US Dollar ($)' },
-  { code: 'INR', label: 'Indian Rupee (₹)' },
-  { code: 'EUR', label: 'Euro (€)' },
-  { code: 'GBP', label: 'British Pound (£)' },
-  { code: 'AED', label: 'UAE Dirham' },
-  { code: 'SAR', label: 'Saudi Riyal' },
-  { code: 'JPY', label: 'Japanese Yen (¥)' },
-  { code: 'CAD', label: 'Canadian Dollar' },
-  { code: 'AUD', label: 'Australian Dollar' },
-  { code: 'SGD', label: 'Singapore Dollar' },
-];
-
-const STATIC_UNITS: Record<Exclude<ConverterCategory, 'currency' | 'temperature'>, UnitOption[]> = {
-  length: [
-    { code: 'm', label: 'Meters (m)', factor: 1 },
-    { code: 'km', label: 'Kilometers (km)', factor: 1000 },
-    { code: 'cm', label: 'Centimeters (cm)', factor: 0.01 },
-    { code: 'mm', label: 'Millimeters (mm)', factor: 0.001 },
-    { code: 'mi', label: 'Miles (mi)', factor: 1609.344 },
-    { code: 'yd', label: 'Yards (yd)', factor: 0.9144 },
-    { code: 'ft', label: 'Feet (ft)', factor: 0.3048 },
-    { code: 'in', label: 'Inches (in)', factor: 0.0254 },
-  ],
-  weight: [
-    { code: 'kg', label: 'Kilograms (kg)', factor: 1 },
-    { code: 'g', label: 'Grams (g)', factor: 0.001 },
-    { code: 'mg', label: 'Milligrams (mg)', factor: 0.000001 },
-    { code: 'lb', label: 'Pounds (lb)', factor: 0.45359237 },
-    { code: 'oz', label: 'Ounces (oz)', factor: 0.0283495231 },
-    { code: 't', label: 'Metric Tons (t)', factor: 1000 },
-  ],
-  data: [
-    { code: 'B', label: 'Bytes (B)', factor: 1 },
-    { code: 'KB', label: 'Kilobytes (KB)', factor: 1024 },
-    { code: 'MB', label: 'Megabytes (MB)', factor: 1024 ** 2 },
-    { code: 'GB', label: 'Gigabytes (GB)', factor: 1024 ** 3 },
-    { code: 'TB', label: 'Terabytes (TB)', factor: 1024 ** 4 },
-  ],
-  time: [
-    { code: 'sec', label: 'Seconds (s)', factor: 1 },
-    { code: 'min', label: 'Minutes (min)', factor: 60 },
-    { code: 'hr', label: 'Hours (hr)', factor: 3600 },
-    { code: 'day', label: 'Days', factor: 86400 },
-    { code: 'wk', label: 'Weeks', factor: 604800 },
-  ],
-};
-
-const TEMP_UNITS: UnitOption[] = [
-  { code: 'C', label: 'Celsius (°C)' },
-  { code: 'F', label: 'Fahrenheit (°F)' },
-  { code: 'K', label: 'Kelvin (K)' },
-];
-
-const DEFAULT_PAIR: Record<ConverterCategory, [string, string]> = {
-  currency: ['USD', 'INR'],
-  length: ['km', 'mi'],
-  weight: ['kg', 'lb'],
-  temperature: ['C', 'F'],
-  data: ['GB', 'MB'],
-  time: ['hr', 'min'],
-};
-
-const RATES_CACHE_KEY = 'mexi_currency_rates_v1';
-
-function convertTemperature(value: number, from: string, to: string): number {
-  if (from === to) return value;
-  let celsius = value;
-  if (from === 'F') celsius = ((value - 32) * 5) / 9;
-  else if (from === 'K') celsius = value - 273.15;
-
-  if (to === 'C') return celsius;
-  if (to === 'F') return (celsius * 9) / 5 + 32;
-  return celsius + 273.15;
+function formatRelativeTime(ms: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 7) return `${diffDay}d ago`;
+  return new Date(ms).toLocaleDateString();
 }
 
-function formatConvertedNumber(num: number): string {
-  if (!Number.isFinite(num)) return '0';
-  if (num === 0) return '0';
-  const abs = Math.abs(num);
-  if (abs >= 1e9 || (abs > 0 && abs < 1e-6)) {
-    return num.toExponential(4);
-  }
-  const decimals = abs >= 1000 ? 2 : abs >= 1 ? 4 : 6;
-  return Number(num.toFixed(decimals)).toLocaleString(undefined, {
-    maximumFractionDigits: decimals,
-  });
-}
+export const HomeView: React.FC<HomeViewProps> = ({
+  currentUid,
+  currentUsername,
+  currentDisplayName,
+  currentAvatarColor,
+  isOwner,
+  users,
+  userAccessGrants,
+  posts,
+  follows,
+  likes,
+  saves,
+  permissionError,
+  onPublishPost,
+  onDeletePost,
+  onToggleFollow,
+  onToggleLike,
+  onToggleSave,
+  onOpenProfileTab,
+}) => {
+  const [feedTab, setFeedTab] = useState<FeedFilterTab>('all');
+  const [peopleSearch, setPeopleSearch] = useState('');
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [postText, setPostText] = useState('');
+  const [postImage, setPostImage] = useState<string | undefined>(undefined);
+  const [imageProcessing, setImageProcessing] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [busyFollowUid, setBusyFollowUid] = useState<string | null>(null);
+  const [busyPostId, setBusyPostId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-export const HomeView: React.FC = () => {
-  const [category, setCategory] = useState<ConverterCategory>('currency');
-  const [fromUnit, setFromUnit] = useState<string>('USD');
-  const [toUnit, setToUnit] = useState<string>('INR');
-  const [inputValue, setInputValue] = useState<string>('1');
-  const [copied, setCopied] = useState(false);
-  const [currencyRates, setCurrencyRates] = useState<Record<string, number>>(() => {
-    try {
-      const saved = localStorage.getItem(RATES_CACHE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as Record<string, number>;
-        if (parsed && typeof parsed.INR === 'number') {
-          return { ...DEFAULT_USD_RATES, ...parsed };
-        }
+  const cleanMyUsername = normalizeAccessUsername(currentUsername);
+
+  const followingUidSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const f of follows) {
+      if (f.followerUid === currentUid || (cleanMyUsername && f.followerUsername === cleanMyUsername)) {
+        set.add(f.targetUid);
       }
-    } catch {
-      // Ignore invalid cache
     }
-    return DEFAULT_USD_RATES;
-  });
+    return set;
+  }, [follows, currentUid, cleanMyUsername]);
 
-  useEffect(() => {
-    let active = true;
-    fetch('https://open.er-api.com/v6/latest/USD')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { rates?: Record<string, number> } | null) => {
-        if (!active || !data?.rates) return;
-        const merged = { ...DEFAULT_USD_RATES, ...data.rates };
-        setCurrencyRates(merged);
-        try {
-          localStorage.setItem(RATES_CACHE_KEY, JSON.stringify(merged));
-        } catch {
-          // Ignore storage errors
-        }
-      })
-      .catch(() => {
-        // Keep cached/default rates when offline
+  const followingUsernameSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const f of follows) {
+      if (f.followerUid === currentUid || (cleanMyUsername && f.followerUsername === cleanMyUsername)) {
+        set.add(normalizeAccessUsername(f.targetUsername));
+      }
+    }
+    return set;
+  }, [follows, currentUid, cleanMyUsername]);
+
+  const followerUidSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const f of follows) {
+      if (f.targetUid === currentUid || (cleanMyUsername && f.targetUsername === cleanMyUsername)) {
+        set.add(f.followerUid);
+      }
+    }
+    return set;
+  }, [follows, currentUid, cleanMyUsername]);
+
+  const followerUsernameSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const f of follows) {
+      if (f.targetUid === currentUid || (cleanMyUsername && f.targetUsername === cleanMyUsername)) {
+        set.add(normalizeAccessUsername(f.followerUsername));
+      }
+    }
+    return set;
+  }, [follows, currentUid, cleanMyUsername]);
+
+  const isFollowingMember = (uid: string, username: string) => {
+    const uname = normalizeAccessUsername(username);
+    return followingUidSet.has(uid) || (Boolean(uname) && followingUsernameSet.has(uname));
+  };
+
+  const isFollowerMember = (uid: string, username: string) => {
+    const uname = normalizeAccessUsername(username);
+    return followerUidSet.has(uid) || (Boolean(uname) && followerUsernameSet.has(uname));
+  };
+
+  const likedPostIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const l of likes) {
+      if (l.uid === currentUid) set.add(l.postId);
+    }
+    return set;
+  }, [likes, currentUid]);
+
+  const savedPostIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of saves) {
+      if (s.uid === currentUid) set.add(s.postId);
+    }
+    return set;
+  }, [saves, currentUid]);
+
+  const likeCountMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const l of likes) {
+      map[l.postId] = (map[l.postId] || 0) + 1;
+    }
+    return map;
+  }, [likes]);
+
+  const saveCountMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const s of saves) {
+      map[s.postId] = (map[s.postId] || 0) + 1;
+    }
+    return map;
+  }, [saves]);
+
+  const visiblePosts = useMemo(() => {
+    if (feedTab === 'following') {
+      return posts.filter(
+        (p) =>
+          p.authorUid === currentUid ||
+          isFollowingMember(p.authorUid, p.authorUsername)
+      );
+    }
+    return posts;
+  }, [posts, feedTab, currentUid, followingUidSet, followingUsernameSet]);
+
+  const allMembers = useMemo(() => {
+    const byUsername = new Map<string, CommunityUser>();
+
+    // 1. Live signed-in community profiles (authoritative Auth UIDs)
+    for (const u of users) {
+      const uname = normalizeAccessUsername(u.username) || u.uid;
+      byUsername.set(uname, u);
+    }
+
+    // 2. Post authors not yet in community_users
+    for (const p of posts) {
+      const uname = normalizeAccessUsername(p.authorUsername) || p.authorUid;
+      if (!byUsername.has(uname)) {
+        byUsername.set(uname, {
+          uid: p.authorUid,
+          username: uname,
+          displayName: p.authorName,
+          avatarColor: p.authorAvatarColor,
+          bio: '',
+          updatedAt: p.createdAt,
+        });
+      }
+    }
+
+    // 3. All users added in Admin Panel (userAccessGrants)
+    for (const grant of Object.values(userAccessGrants)) {
+      const uname = normalizeAccessUsername(grant.username);
+      if (!uname || byUsername.has(uname)) continue;
+      const safeId = uname.replace(/[^a-zA-Z0-9_-]/g, '_');
+      byUsername.set(uname, {
+        uid: `u_${safeId}`,
+        username: uname,
+        displayName: uname,
+        avatarColor: '#1E6F2B',
+        bio: '',
+        updatedAt: 0,
       });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const units = useMemo<UnitOption[]>(() => {
-    if (category === 'currency') return CURRENCY_UNITS;
-    if (category === 'temperature') return TEMP_UNITS;
-    return STATIC_UNITS[category];
-  }, [category]);
-
-  const handleSelectCategory = (next: ConverterCategory) => {
-    setCategory(next);
-    const [defFrom, defTo] = DEFAULT_PAIR[next];
-    setFromUnit(defFrom);
-    setToUnit(defTo);
-  };
-
-  const convertValue = (val: number, from: string, to: string): number => {
-    if (!Number.isFinite(val)) return 0;
-    if (category === 'temperature') {
-      return convertTemperature(val, from, to);
     }
-    if (category === 'currency') {
-      const fromRate = currencyRates[from] || 1;
-      const toRate = currencyRates[to] || 1;
-      return (val / fromRate) * toRate;
+
+    // 4. Always ensure current user is included too
+    if (cleanMyUsername && !byUsername.has(cleanMyUsername)) {
+      byUsername.set(cleanMyUsername, {
+        uid: currentUid,
+        username: cleanMyUsername,
+        displayName: currentDisplayName,
+        avatarColor: currentAvatarColor,
+        bio: '',
+        updatedAt: Date.now(),
+      });
     }
-    const list = STATIC_UNITS[category];
-    const f1 = list.find((u) => u.code === from)?.factor ?? 1;
-    const f2 = list.find((u) => u.code === to)?.factor ?? 1;
-    return (val * f1) / f2;
+
+    const q = peopleSearch.trim().toLowerCase();
+    return Array.from(byUsername.values())
+      .filter((u) => {
+        if (!q) return true;
+        return (
+          u.username.toLowerCase().includes(q) ||
+          u.displayName.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const aIsMe = a.uid === currentUid || a.username === cleanMyUsername;
+        const bIsMe = b.uid === currentUid || b.username === cleanMyUsername;
+        if (aIsMe !== bIsMe) return aIsMe ? 1 : -1;
+        return a.displayName.localeCompare(b.displayName);
+      });
+  }, [
+    users,
+    posts,
+    userAccessGrants,
+    cleanMyUsername,
+    currentUid,
+    currentDisplayName,
+    currentAvatarColor,
+    peopleSearch,
+  ]);
+
+  const handleSelectPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImageProcessing(true);
+    setErrorMsg(null);
+    try {
+      const compressed = await compressImageFileToDataUrl(file);
+      setPostImage(compressed);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not attach image.');
+    } finally {
+      setImageProcessing(false);
+      e.target.value = '';
+    }
   };
 
-  const numericInput = Number.parseFloat(inputValue);
-  const safeInput = Number.isFinite(numericInput) ? numericInput : 0;
-  const convertedResult = convertValue(safeInput, fromUnit, toUnit);
-  const formattedResult = formatConvertedNumber(convertedResult);
-
-  const handleSwap = () => {
-    setFromUnit(toUnit);
-    setToUnit(fromUnit);
+  const handlePublish = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!postText.trim() && !postImage) return;
+    setPublishing(true);
+    setErrorMsg(null);
+    try {
+      await onPublishPost({ text: postText, imageDataUrl: postImage });
+      setPostText('');
+      setPostImage(undefined);
+      setComposerOpen(false);
+      setFeedTab('all');
+    } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        setErrorMsg(
+          'Publish updated firestore.rules in Firebase Console to enable posting.'
+        );
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : 'Failed to publish post.');
+      }
+    } finally {
+      setPublishing(false);
+    }
   };
 
-  const handleCopy = () => {
-    const cleanText = String(
-      Number.isFinite(convertedResult) ? Number(convertedResult.toFixed(6)) : 0
-    );
-    navigator.clipboard?.writeText(cleanText);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1600);
+  const handleFollowAction = async (target: {
+    uid: string;
+    username: string;
+    displayName: string;
+  }) => {
+    setBusyFollowUid(target.uid);
+    setErrorMsg(null);
+    try {
+      await onToggleFollow(target);
+    } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        setErrorMsg('Publish updated firestore.rules in Firebase Console to follow users.');
+      }
+    } finally {
+      setBusyFollowUid(null);
+    }
   };
 
-  const quickOtherUnits = units.filter((u) => u.code !== fromUnit && u.code !== toUnit).slice(0, 4);
+  const handleLikeAction = async (postId: string) => {
+    setBusyPostId(postId);
+    try {
+      await onToggleLike(postId);
+    } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        setErrorMsg('Publish updated firestore.rules in Firebase Console to like posts.');
+      }
+    } finally {
+      setBusyPostId(null);
+    }
+  };
+
+  const handleSaveAction = async (postId: string) => {
+    setBusyPostId(postId);
+    try {
+      await onToggleSave(postId);
+    } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        setErrorMsg('Publish updated firestore.rules in Firebase Console to save posts.');
+      }
+    } finally {
+      setBusyPostId(null);
+    }
+  };
+
+  const handleDeleteAction = async (postId: string) => {
+    setBusyPostId(postId);
+    try {
+      await onDeletePost(postId);
+    } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        setErrorMsg('Publish updated firestore.rules in Firebase Console to delete posts.');
+      }
+    } finally {
+      setBusyPostId(null);
+    }
+  };
 
   return (
     <div className="flex flex-col h-full bg-[#F6F7FB] dark:bg-[#0A0C10]">
-      <div className="px-4 pt-4 pb-2 shrink-0">
-        <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100 text-center">
-          Home
-        </h2>
+      {/* Header */}
+      <div className="px-4 pt-4 pb-2.5 flex items-center justify-between gap-3 shrink-0">
+        <div>
+          <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+            Community Feed
+          </h2>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Share photos, updates & connect with members
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setErrorMsg(null);
+            setComposerOpen(true);
+          }}
+          className="min-h-[44px] px-3.5 rounded-xl bg-[#5458F7] hover:bg-[#494DE8] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer whitespace-nowrap"
+        >
+          <Plus className="w-4 h-4" />
+          New Post
+        </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-4 pb-6 space-y-4">
-        <div className="rounded-2xl bg-white dark:bg-[#14171F] border border-slate-200/80 dark:border-[#282E3D] p-4 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Smart Converter
-              </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Currency, length, weight, temperature, data & time
-              </p>
-            </div>
-            <span className="px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-400 text-[10px] font-bold uppercase tracking-wider">
-              {category}
-            </span>
-          </div>
+      {/* Filter Tabs */}
+      <div className="px-4 pb-3 shrink-0">
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-[#111622] border border-slate-200/70 dark:border-[#1E2638]">
+          {(
+            [
+              { id: 'all', label: `Feed (${posts.length})` },
+              { id: 'following', label: 'Following' },
+              { id: 'people', label: `People (${allMembers.length})` },
+            ] as Array<{ id: FeedFilterTab; label: string }>
+          ).map((tab) => {
+            const active = feedTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFeedTab(tab.id)}
+                className={`min-h-[38px] px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap truncate cursor-pointer ${
+                  active
+                    ? 'bg-white dark:bg-[#1B2233] text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
-          {/* Category Switcher */}
-          <div className="grid grid-cols-3 gap-1.5">
-            {CATEGORIES.map((cat) => {
-              const IconComp = cat.Icon;
-              const isSelected = category === cat.id;
+      {/* Scrollable Feed Body */}
+      <div className="flex-1 overflow-y-auto px-4 pb-6 space-y-3.5">
+        {(permissionError || errorMsg) && (
+          <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3.5 py-2.5 text-xs text-amber-400 leading-relaxed">
+            {errorMsg ||
+              'Community feed sync requires publishing the updated firestore.rules in Firebase Console.'}
+          </div>
+        )}
+
+        {/* Quick Post Trigger Card (shown on Feed tabs) */}
+        {feedTab !== 'people' && (
+          <div className="rounded-2xl bg-white dark:bg-[#111622] border border-slate-200/80 dark:border-[#1E2638] p-3 flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => onOpenProfileTab?.()}
+              aria-label="Open Profile"
+              className="w-10 h-10 rounded-full flex items-center justify-center text-white text-sm font-bold shrink-0 cursor-pointer"
+              style={{ backgroundColor: currentAvatarColor }}
+            >
+              {currentDisplayName.charAt(0).toUpperCase() || 'M'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setErrorMsg(null);
+                setComposerOpen(true);
+              }}
+              className="flex-1 min-h-[42px] px-3.5 rounded-xl bg-slate-100 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#242B3D] text-left text-xs text-slate-500 dark:text-slate-400 hover:border-indigo-500/40 transition-colors truncate cursor-pointer"
+            >
+              Share a photo or update as @{currentUsername}...
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setErrorMsg(null);
+                setComposerOpen(true);
+              }}
+              aria-label="Add Photo Post"
+              className="min-w-[42px] min-h-[42px] rounded-xl bg-indigo-500/15 text-indigo-400 hover:bg-indigo-500/25 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+            >
+              <ImagePlus className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {feedTab === 'people' ? (
+          <div className="space-y-3">
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={peopleSearch}
+                onChange={(e) => setPeopleSearch(e.target.value)}
+                placeholder="Search members by @username or name..."
+                className="w-full min-h-[44px] pl-10 pr-4 rounded-xl bg-white dark:bg-[#111622] border border-slate-200/80 dark:border-[#1E2638] text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            {allMembers.length === 0 ? (
+              <div className="py-10 flex flex-col items-center justify-center text-center">
+                <div className="w-12 h-12 rounded-full bg-slate-200/80 dark:bg-[#171E2C] text-slate-500 dark:text-slate-400 flex items-center justify-center">
+                  <Users className="w-5 h-5" />
+                </div>
+                <div className="mt-3 text-sm font-bold text-slate-900 dark:text-white">
+                  No Members Found
+                </div>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-[260px]">
+                  No members matched your search.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {allMembers.map((member) => {
+                  const isMe =
+                    member.uid === currentUid ||
+                    normalizeAccessUsername(member.username) === cleanMyUsername;
+                  const isFollowing = !isMe && isFollowingMember(member.uid, member.username);
+                  const followsMe = !isMe && isFollowerMember(member.uid, member.username);
+                  const isFriend = isFollowing && followsMe;
+                  const busy = busyFollowUid === member.uid;
+                  return (
+                    <div
+                      key={member.uid}
+                      className="rounded-2xl bg-white dark:bg-[#111622] border border-slate-200/80 dark:border-[#1E2638] px-3.5 py-3 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className="w-10 h-10 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0"
+                          style={{ backgroundColor: member.avatarColor }}
+                        >
+                          {member.displayName.charAt(0).toUpperCase() || 'M'}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1">
+                            <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                              {member.displayName}
+                            </span>
+                            {isMe && (
+                              <span className="text-[10.5px] font-semibold text-[#38BDF8] shrink-0">
+                                (You)
+                              </span>
+                            )}
+                            {isFriend && (
+                              <span className="text-[10.5px] font-semibold text-emerald-400 shrink-0">
+                                · Friend
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                            @{member.username}
+                            {followsMe && !isFollowing ? ' · Follows you' : ''}
+                          </div>
+                        </div>
+                      </div>
+
+                      {isMe ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenProfileTab?.()}
+                          className="min-h-[38px] px-3 rounded-xl bg-slate-100 dark:bg-[#1B2233] text-xs font-semibold text-slate-700 dark:text-slate-300 shrink-0 cursor-pointer"
+                        >
+                          Profile
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleFollowAction(member)}
+                          className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer whitespace-nowrap ${
+                            isFollowing
+                              ? 'bg-slate-100 dark:bg-[#1B2233] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-[#2A344B]'
+                              : 'bg-[#5458F7] hover:bg-[#494DE8] text-white'
+                          }`}
+                        >
+                          {busy ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : isFollowing ? (
+                            <>
+                              <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
+                              {isFriend ? 'Friends 🤝' : 'Following'}
+                            </>
+                          ) : (
+                            <>
+                              <UserPlus className="w-3.5 h-3.5" />
+                              {followsMe ? 'Follow Back' : 'Follow'}
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : visiblePosts.length === 0 ? (
+          <div className="py-12 flex flex-col items-center justify-center text-center">
+            <div className="w-12 h-12 rounded-full bg-slate-200/80 dark:bg-[#171E2C] text-slate-500 dark:text-slate-400 flex items-center justify-center">
+              <ImagePlus className="w-5 h-5" />
+            </div>
+            <div className="mt-3 text-sm font-bold text-slate-900 dark:text-white">
+              {feedTab === 'following' ? 'No Posts From Following' : 'No Community Posts Yet'}
+            </div>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-[260px]">
+              {feedTab === 'following'
+                ? 'Follow members in People or Feed to see their updates here.'
+                : 'Be the first to share a photo or update to the community feed.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => setComposerOpen(true)}
+              className="mt-4 min-h-[44px] px-4 rounded-xl bg-[#5458F7] hover:bg-[#494DE8] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Create First Post
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {visiblePosts.map((post) => {
+              const isMine = post.authorUid === currentUid;
+              const canDelete = isMine || isOwner;
+              const isFollowingAuthor = isFollowingMember(post.authorUid, post.authorUsername);
+              const followsMe = isFollowerMember(post.authorUid, post.authorUsername);
+              const isFriend = isFollowingAuthor && followsMe;
+              const liked = likedPostIds.has(post.id);
+              const saved = savedPostIds.has(post.id);
+              const likeCount = likeCountMap[post.id] || 0;
+              const saveCount = saveCountMap[post.id] || 0;
+
               return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => handleSelectCategory(cat.id)}
-                  className={`min-h-[38px] px-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 border transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#5458F7] border-[#5458F7] text-white'
-                      : 'bg-slate-50 dark:bg-[#0A0C10] border-slate-200 dark:border-[#242B3D] text-slate-600 dark:text-slate-300 hover:border-slate-400'
-                  }`}
+                <article
+                  key={post.id}
+                  className="rounded-2xl bg-white dark:bg-[#111622] border border-slate-200/80 dark:border-[#1E2638] p-3.5 space-y-3"
                 >
-                  <IconComp className="w-3.5 h-3.5 shrink-0" />
-                  <span>{cat.label}</span>
-                </button>
+                  {/* Author Header */}
+                  <div className="flex items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div
+                        className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0"
+                        style={{ backgroundColor: post.authorAvatarColor }}
+                      >
+                        {post.authorName.charAt(0).toUpperCase() || 'M'}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1">
+                          <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                            {post.authorName}
+                          </span>
+                          <BadgeCheck className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          @{post.authorUsername} · {formatRelativeTime(post.createdAt)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {!isMine && (
+                        <button
+                          type="button"
+                          disabled={busyFollowUid === post.authorUid}
+                          onClick={() =>
+                            handleFollowAction({
+                              uid: post.authorUid,
+                              username: post.authorUsername,
+                              displayName: post.authorName,
+                            })
+                          }
+                          className={`min-h-[36px] px-3 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                            isFollowingAuthor
+                              ? 'bg-slate-100 dark:bg-[#1B2233] text-slate-700 dark:text-slate-200'
+                              : 'bg-[#5458F7]/15 text-[#6E72FF] hover:bg-[#5458F7]/25'
+                          }`}
+                        >
+                          {isFriend
+                            ? 'Friends 🤝'
+                            : isFollowingAuthor
+                              ? 'Following'
+                              : followsMe
+                                ? 'Follow Back'
+                                : 'Follow'}
+                        </button>
+                      )}
+
+                      {canDelete && (
+                        <button
+                          type="button"
+                          disabled={busyPostId === post.id}
+                          onClick={() => handleDeleteAction(post.id)}
+                          aria-label="Delete Post"
+                          className="min-w-[36px] min-h-[36px] rounded-xl text-slate-400 hover:text-red-400 hover:bg-red-500/10 flex items-center justify-center transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Post Text */}
+                  {post.text && (
+                    <p className="text-[13px] text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-wrap break-words">
+                      {post.text}
+                    </p>
+                  )}
+
+                  {/* Post Image */}
+                  {post.imageDataUrl && (
+                    <div className="rounded-xl overflow-hidden bg-slate-100 dark:bg-[#0A0C10] border border-slate-200/70 dark:border-[#1E2638]">
+                      <img
+                        src={post.imageDataUrl}
+                        alt={`Post by ${post.authorName}`}
+                        referrerPolicy="no-referrer"
+                        className="w-full max-h-[340px] object-cover block"
+                      />
+                    </div>
+                  )}
+
+                  {/* Like & Save Bar */}
+                  <div className="pt-1 border-t border-slate-100 dark:border-[#1B2335] flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      disabled={busyPostId === post.id}
+                      onClick={() => handleLikeAction(post.id)}
+                      className={`min-h-[40px] px-3 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                        liked
+                          ? 'bg-rose-500/15 text-rose-400'
+                          : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#171E2E]'
+                      }`}
+                    >
+                      <Heart className={`w-4 h-4 ${liked ? 'fill-current' : ''}`} />
+                      <span className="tabular-nums">{likeCount}</span>
+                      <span>{liked ? 'Liked' : 'Like'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={busyPostId === post.id}
+                      onClick={() => handleSaveAction(post.id)}
+                      className={`min-h-[40px] px-3 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                        saved
+                          ? 'bg-cyan-500/15 text-[#06B6D4]'
+                          : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#171E2E]'
+                      }`}
+                    >
+                      <Bookmark className={`w-4 h-4 ${saved ? 'fill-current' : ''}`} />
+                      <span className="tabular-nums">{saveCount}</span>
+                      <span>{saved ? 'Saved' : 'Save'}</span>
+                    </button>
+                  </div>
+                </article>
               );
             })}
           </div>
+        )}
+      </div>
 
-          {/* From Input */}
-          <div className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#242B3D] p-3.5 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                From
-              </span>
-              <select
-                value={fromUnit}
-                onChange={(e) => setFromUnit(e.target.value)}
-                aria-label="From unit"
-                className="bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
-              >
-                {units.map((u) => (
-                  <option key={u.code} value={u.code}>
-                    {u.code} — {u.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <input
-              type="text"
-              inputMode="decimal"
-              value={inputValue}
-              onChange={(e) => {
-                const val = e.target.value;
-                if (/^-?\d*\.?\d*$/.test(val)) {
-                  setInputValue(val);
-                }
-              }}
-              placeholder="0"
-              className="w-full bg-transparent text-2xl font-bold text-slate-900 dark:text-white tabular-nums focus:outline-none"
-            />
-
-            <div className="flex items-center gap-1.5 pt-1">
-              {['1', '10', '100', '1000'].map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => setInputValue(preset)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
-                    inputValue === preset
-                      ? 'bg-indigo-500/20 text-indigo-400'
-                      : 'bg-slate-200/70 dark:bg-[#14171F] text-slate-600 dark:text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {preset}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Swap Button */}
-          <div className="flex justify-center -my-1.5 relative z-10">
-            <button
-              type="button"
-              onClick={handleSwap}
-              aria-label="Swap units"
-              className="w-10 h-10 rounded-full bg-[#5458F7] hover:bg-[#494DE8] active:scale-95 text-white shadow-md flex items-center justify-center transition-all cursor-pointer"
-            >
-              <ArrowUpDown className="w-4 h-4" />
-            </button>
-          </div>
-
-          {/* To Result */}
-          <div className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#242B3D] p-3.5 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Converted Result
-              </span>
-              <select
-                value={toUnit}
-                onChange={(e) => setToUnit(e.target.value)}
-                aria-label="To unit"
-                className="bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
-              >
-                {units.map((u) => (
-                  <option key={u.code} value={u.code}>
-                    {u.code} — {u.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
+      {/* Create Post Modal */}
+      {composerOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+          style={{
+            paddingTop: 'env(safe-area-inset-top)',
+            paddingBottom: 'env(safe-area-inset-bottom)',
+          }}
+        >
+          <div className="w-full max-w-md max-h-[92%] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#111622] border border-slate-200 dark:border-[#1E2638] p-5 shadow-2xl space-y-4">
             <div className="flex items-center justify-between gap-3">
-              <div className="text-2xl font-bold text-emerald-500 tabular-nums truncate">
-                {formattedResult} <span className="text-sm font-semibold">{toUnit}</span>
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  Publish to Feed
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Appears on Home Feed & your Profile Posts
+                </p>
               </div>
               <button
                 type="button"
-                onClick={handleCopy}
-                className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-[11px] font-semibold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                onClick={() => setComposerOpen(false)}
+                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Close Post Composer"
               >
-                {copied ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-emerald-500" />
-                    Copied
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5" />
-                    Copy
-                  </>
-                )}
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-              1 {fromUnit} = {formatConvertedNumber(convertValue(1, fromUnit, toUnit))} {toUnit}
-            </div>
+            <form onSubmit={handlePublish} className="space-y-3.5">
+              <textarea
+                rows={4}
+                maxLength={500}
+                value={postText}
+                onChange={(e) => setPostText(e.target.value)}
+                placeholder="Write a status, update, or photo caption..."
+                className="w-full px-3.5 py-3 rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#242B3D] text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
+              />
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleSelectPhoto}
+                className="hidden"
+              />
+
+              {postImage ? (
+                <div className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-[#242B3D]">
+                  <img
+                    src={postImage}
+                    alt="Selected preview"
+                    className="w-full max-h-[220px] object-cover block"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setPostImage(undefined)}
+                    aria-label="Remove Photo"
+                    className="absolute top-2 right-2 w-9 h-9 rounded-full bg-black/70 text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={imageProcessing}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-full min-h-[48px] rounded-2xl border border-dashed border-slate-300 dark:border-[#2A344B] bg-slate-50 dark:bg-[#0A0C10] hover:border-indigo-500 text-xs font-semibold text-slate-600 dark:text-slate-300 inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  {imageProcessing ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Preparing photo...
+                    </>
+                  ) : (
+                    <>
+                      <ImagePlus className="w-4 h-4 text-indigo-400" />
+                      Add Photo (Optional)
+                    </>
+                  )}
+                </button>
+              )}
+
+              {errorMsg && (
+                <div className="rounded-xl bg-red-500/10 border border-red-500/30 px-3 py-2 text-xs text-red-400">
+                  {errorMsg}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={publishing || imageProcessing || (!postText.trim() && !postImage)}
+                className="w-full min-h-[48px] rounded-xl bg-[#5458F7] hover:bg-[#494DE8] disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                {publishing ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Publishing...
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-4 h-4" />
+                    Publish Post
+                  </>
+                )}
+              </button>
+            </form>
           </div>
         </div>
-
-        {/* All Quick Conversions */}
-        {quickOtherUnits.length > 0 && (
-          <div className="rounded-2xl bg-white dark:bg-[#14171F] border border-slate-200/80 dark:border-[#282E3D] p-4 space-y-2.5">
-            <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Quick Equivalents ({safeInput} {fromUnit})
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              {quickOtherUnits.map((unit) => (
-                <button
-                  key={unit.code}
-                  type="button"
-                  onClick={() => setToUnit(unit.code)}
-                  className="rounded-xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#242B3D] px-3 py-2.5 text-left hover:border-indigo-500/50 transition-colors cursor-pointer"
-                >
-                  <div className="text-sm font-bold text-slate-900 dark:text-white tabular-nums truncate">
-                    {formatConvertedNumber(convertValue(safeInput, fromUnit, unit.code))}
-                  </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                    {unit.label}
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
+      )}
     </div>
   );
 };

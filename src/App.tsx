@@ -16,12 +16,25 @@ import {
   testFirestoreConnection,
 } from './firebase';
 import {
+  deleteCommunityPostFromCloud,
+  publishCommunityPostInCloud,
+  subscribeToCommunityFeed,
+  toggleFollowUserInCloud,
+  toggleLikePostInCloud,
+  toggleSavePostInCloud,
+  upsertCommunityUserProfile,
+} from './services/communityFirestore';
+import {
   getDeviceLockDocId,
   saveHubVisibilityInCloud,
   subscribeToHubApps,
 } from './services/hubAppsFirestore';
 import {
   AppTier,
+  CommunityFollow,
+  CommunityPost,
+  CommunityReaction,
+  CommunityUser,
   DeviceLockClaim,
   HubVisibilitySettings,
   SavedWebsite,
@@ -33,6 +46,9 @@ import {
   getMexiDeviceId,
   isAppPinRevoked,
   isLifetimeGrant,
+  loadAuthHint,
+  loadCloudHubSnapshotCache,
+  loadCommunitySnapshotCache,
   loadHighScore,
   loadHubVisibility,
   loadProfile,
@@ -42,11 +58,15 @@ import {
   normalizeWebsiteUrl,
   removeUnlockedPaidApp,
   resolveUserPasscodeHash,
+  saveAuthHint,
+  saveCloudHubSnapshotCache,
+  saveCommunitySnapshotCache,
   saveHighScore,
   saveHubVisibility,
   saveProfile,
   saveWebsites,
   STARTER_WEBSITES,
+  StoredAuthHint,
   WEBSITE_ACCENT_PALETTE,
 } from './utils/storage';
 
@@ -63,25 +83,60 @@ const TABS: Array<{
 ];
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<TabKey>('app_hub');
+  const [activeTab, setActiveTab] = useState<TabKey>('home');
+  const [initialCloudCache] = useState(() => loadCloudHubSnapshotCache());
+  const [initialCommunityCache] = useState(() => loadCommunitySnapshotCache());
   const [localWebsites, setLocalWebsites] = useState<SavedWebsite[]>(() => loadWebsites());
-  const [cloudApps, setCloudApps] = useState<SavedWebsite[]>([]);
-  const [appPinHashes, setAppPinHashes] = useState<Record<string, string>>({});
-  const [userAccessGrants, setUserAccessGrants] = useState<Record<string, UserAccessGrant>>({});
+  const [cloudApps, setCloudApps] = useState<SavedWebsite[]>(() => initialCloudCache.apps);
+  const [appPinHashes, setAppPinHashes] = useState<Record<string, string>>(
+    () => initialCloudCache.appPinHashes
+  );
+  const [userAccessGrants, setUserAccessGrants] = useState<Record<string, UserAccessGrant>>(
+    () => initialCloudCache.userAccessGrants
+  );
   const [deviceLocks, setDeviceLocks] = useState<Record<string, DeviceLockClaim>>({});
   const [hubVisibility, setHubVisibility] = useState<HubVisibilitySettings>(() =>
     loadHubVisibility()
   );
-  const [hasCloudSnapshot, setHasCloudSnapshot] = useState(false);
+  const [hasCloudSnapshot, setHasCloudSnapshot] = useState(
+    () => initialCloudCache.apps.length > 0
+  );
   const [highScore, setHighScore] = useState<number>(() => loadHighScore());
   const [profile, setProfile] = useState<UserProfile>(() => loadProfile());
   const [mobileCodeOpen, setMobileCodeOpen] = useState(false);
+  const [authHint, setAuthHint] = useState<StoredAuthHint | null>(() => loadAuthHint());
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const [communityUsers, setCommunityUsers] = useState<CommunityUser[]>(
+    () => initialCommunityCache.users
+  );
+  const [communityPosts, setCommunityPosts] = useState<CommunityPost[]>(
+    () => initialCommunityCache.posts
+  );
+  const [communityFollows, setCommunityFollows] = useState<CommunityFollow[]>(
+    () => initialCommunityCache.follows
+  );
+  const [communityLikes, setCommunityLikes] = useState<CommunityReaction[]>(
+    () => initialCommunityCache.likes
+  );
+  const [communitySaves, setCommunitySaves] = useState<CommunityReaction[]>(
+    () => initialCommunityCache.saves
+  );
+  const [communityPermissionError, setCommunityPermissionError] = useState(false);
   const isAndroidShell = typeof window !== 'undefined' && Boolean(window.MexiNative);
-  const isOwner = isOwnerUser(currentUser);
+  const effectiveUser: User | null =
+    currentUser ||
+    (!authReady && authHint
+      ? ({
+          uid: authHint.uid,
+          email: authHint.email,
+          displayName: authHint.displayName,
+          emailVerified: authHint.emailVerified,
+        } as User)
+      : null);
+  const isOwner = isOwnerUser(effectiveUser);
   const myDeviceId = useMemo(() => getMexiDeviceId(), []);
   const wasTimedAccessActiveRef = useRef(false);
   const prevPinHashesRef = useRef<Record<string, string> | null>(null);
@@ -132,6 +187,19 @@ export default function App() {
     const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
       setAuthReady(true);
+      if (user) {
+        const nextHint: StoredAuthHint = {
+          uid: user.uid,
+          email: user.email || '',
+          displayName: user.displayName || '',
+          emailVerified: Boolean(user.emailVerified),
+        };
+        setAuthHint(nextHint);
+        saveAuthHint(nextHint);
+      } else {
+        setAuthHint(null);
+        saveAuthHint(null);
+      }
       if (user?.displayName) {
         setProfile((prev) => {
           if (prev.name && prev.name !== 'Alex Rivera') return prev;
@@ -148,7 +216,8 @@ export default function App() {
   }, [isAndroidShell, syncCatalogFromServer]);
 
   useEffect(() => {
-    if (!authReady || !currentUser) {
+    if (!authReady) return;
+    if (!currentUser) {
       setCloudApps([]);
       setAppPinHashes({});
       setUserAccessGrants({});
@@ -165,6 +234,11 @@ export default function App() {
         setDeviceLocks(nextDeviceLocks);
         setHubVisibility(visibility);
         saveHubVisibility(visibility);
+        saveCloudHubSnapshotCache({
+          apps,
+          appPinHashes: nextPinHashes,
+          userAccessGrants: nextAccessGrants,
+        });
         setHasCloudSnapshot(true);
       },
       () => {
@@ -177,8 +251,64 @@ export default function App() {
     };
   }, [authReady, currentUser]);
 
-  const currentUsername = normalizeAccessUsername(currentUser?.email || '');
+  const currentUsername = normalizeAccessUsername(effectiveUser?.email || '');
   const currentUserAccess = currentUsername ? userAccessGrants[currentUsername] || null : null;
+  const currentDisplayName =
+    profile.name.trim() ||
+    effectiveUser?.displayName ||
+    (effectiveUser?.email ? effectiveUser.email.split('@')[0] : '') ||
+    'Member';
+  const currentAvatarColor = isOwner ? '#4F46E5' : '#1E6F2B';
+
+  useEffect(() => {
+    if (!authReady) return;
+    if (!currentUser) {
+      setCommunityUsers([]);
+      setCommunityPosts([]);
+      setCommunityFollows([]);
+      setCommunityLikes([]);
+      setCommunitySaves([]);
+      setCommunityPermissionError(false);
+      return;
+    }
+
+    const unsubCommunity = subscribeToCommunityFeed((patch) => {
+      if (patch.users) setCommunityUsers(patch.users);
+      if (patch.posts) setCommunityPosts(patch.posts);
+      if (patch.follows) setCommunityFollows(patch.follows);
+      if (patch.likes) setCommunityLikes(patch.likes);
+      if (patch.saves) setCommunitySaves(patch.saves);
+      if (typeof patch.permissionError === 'boolean') {
+        setCommunityPermissionError(patch.permissionError);
+      }
+    });
+
+    return () => {
+      unsubCommunity();
+    };
+  }, [authReady, currentUser]);
+
+  useEffect(() => {
+    if (!authReady || !currentUser) return;
+    saveCommunitySnapshotCache({
+      users: communityUsers,
+      posts: communityPosts,
+      follows: communityFollows,
+      likes: communityLikes,
+      saves: communitySaves,
+    });
+  }, [authReady, currentUser, communityUsers, communityPosts, communityFollows, communityLikes, communitySaves]);
+
+  useEffect(() => {
+    if (!authReady || !currentUser) return;
+    upsertCommunityUserProfile({
+      uid: currentUser.uid,
+      username: currentUsername || 'mexi_user',
+      displayName: currentDisplayName,
+      avatarColor: currentAvatarColor,
+      bio: profile.bio || '',
+    }).catch(() => undefined);
+  }, [authReady, currentUser, currentUsername, currentDisplayName, currentAvatarColor, profile.bio]);
 
   useEffect(() => {
     if (!currentUser) {
@@ -505,8 +635,76 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    setAuthHint(null);
+    saveAuthHint(null);
     await signOutAccount();
-    setActiveTab('app_hub');
+    setActiveTab('home');
+  };
+
+  const handlePublishCommunityPost = async (input: { text: string; imageDataUrl?: string }) => {
+    if (!currentUser) return;
+    await publishCommunityPostInCloud({
+      authorUid: currentUser.uid,
+      authorUsername: currentUsername || 'mexi_user',
+      authorName: currentDisplayName,
+      authorAvatarColor: currentAvatarColor,
+      text: input.text,
+      imageDataUrl: input.imageDataUrl,
+    });
+  };
+
+  const handleDeleteCommunityPost = async (postId: string) => {
+    await deleteCommunityPostFromCloud(postId);
+  };
+
+  const handleToggleFollowUser = async (target: {
+    uid: string;
+    username: string;
+    displayName: string;
+  }) => {
+    if (!currentUser) return;
+    const cleanTargetUsername = normalizeAccessUsername(target.username);
+    const existingFollow = communityFollows.find(
+      (f) =>
+        (f.followerUid === currentUser.uid ||
+          (currentUsername && normalizeAccessUsername(f.followerUsername) === currentUsername)) &&
+        (f.targetUid === target.uid ||
+          (cleanTargetUsername && normalizeAccessUsername(f.targetUsername) === cleanTargetUsername))
+    );
+    await toggleFollowUserInCloud({
+      followerUid: currentUser.uid,
+      followerUsername: currentUsername || 'mexi_user',
+      followerName: currentDisplayName,
+      targetUid: target.uid,
+      targetUsername: target.username,
+      targetName: target.displayName,
+      currentlyFollowing: Boolean(existingFollow),
+      existingFollowId: existingFollow?.id,
+    });
+  };
+
+  const handleToggleLikePost = async (postId: string) => {
+    if (!currentUser) return;
+    const currentlyLiked = communityLikes.some(
+      (l) => l.postId === postId && l.uid === currentUser.uid
+    );
+    await toggleLikePostInCloud({
+      postId,
+      uid: currentUser.uid,
+      currentlyLiked,
+    });
+  };
+
+  const handleToggleSavePost = async (postId: string) => {
+    if (!currentUser) return;
+    const currentlySaved = communitySaves.some(
+      (s) => s.postId === postId && s.uid === currentUser.uid
+    );
+    await toggleSavePostInCloud({
+      postId,
+      uid: currentUser.uid,
+      currentlySaved,
+    });
   };
 
   const handleChangeVisibility = async (next: HubVisibilitySettings) => {
@@ -522,19 +720,11 @@ export default function App() {
     }
   };
 
-  if (!authReady) {
-    return (
-      <div className="w-full min-h-[var(--app-vh,100svh)] bg-[#0A0C10] flex items-center justify-center">
-        <div className="w-16 h-16 rounded-2xl bg-[#14171F] border border-[#282E3D] flex items-center justify-center">
-          <LayoutGrid className="w-7 h-7 text-indigo-400" />
-        </div>
-      </div>
-    );
-  }
-
-  if (!currentUser) {
+  if (!effectiveUser) {
     return <AuthGateView onSuccessDisplayName={handleAuthDisplayName} />;
   }
+
+  const activeUser = effectiveUser;
 
   return (
     <div className="w-full min-h-[var(--app-vh,100svh)] h-[var(--app-vh,100svh)] bg-[#F6F7FB] dark:bg-[#0A0C10] text-slate-900 dark:text-slate-100 flex flex-col">
@@ -597,7 +787,28 @@ export default function App() {
             )}
 
             <main className="flex-1 min-h-0 overflow-hidden flex flex-col">
-              {activeTab === 'home' && <HomeView />}
+              {activeTab === 'home' && (
+                <HomeView
+                  currentUid={activeUser.uid}
+                  currentUsername={currentUsername || 'mexi_user'}
+                  currentDisplayName={currentDisplayName}
+                  currentAvatarColor={currentAvatarColor}
+                  isOwner={isOwner}
+                  users={communityUsers}
+                  userAccessGrants={userAccessGrants}
+                  posts={communityPosts}
+                  follows={communityFollows}
+                  likes={communityLikes}
+                  saves={communitySaves}
+                  permissionError={communityPermissionError}
+                  onPublishPost={handlePublishCommunityPost}
+                  onDeletePost={handleDeleteCommunityPost}
+                  onToggleFollow={handleToggleFollowUser}
+                  onToggleLike={handleToggleLikePost}
+                  onToggleSave={handleToggleSavePost}
+                  onOpenProfileTab={() => setActiveTab('profile')}
+                />
+              )}
               {activeTab === 'app_hub' && (
                 <AppHubView
                   websites={visibleWebsites}
@@ -616,8 +827,8 @@ export default function App() {
                   onOpenProfileTab={() => setActiveTab('profile')}
                   onChangeVisibility={handleChangeVisibility}
                   isOwner={isOwner}
-                  userId={currentUser.uid}
-                  ownerEmail={currentUser.email || ''}
+                  userId={activeUser.uid}
+                  ownerEmail={activeUser.email || ''}
                   onAddWebsite={handleAddWebsite}
                   onRemoveWebsite={handleRemoveWebsite}
                   onRestoreStarters={handleRestoreStarters}
@@ -630,14 +841,22 @@ export default function App() {
               {activeTab === 'profile' && (
                 <ProfileView
                   profile={profile}
-                  websites={visibleWebsites}
                   highScore={highScore}
-                  currentUser={currentUser}
+                  currentUser={activeUser}
                   isOwner={isOwner}
                   userAccessGrant={currentUserAccess}
+                  posts={communityPosts}
+                  follows={communityFollows}
+                  likes={communityLikes}
+                  saves={communitySaves}
                   onSignOut={handleSignOut}
                   onUpdateProfile={handleUpdateProfile}
-                  onSelectAppTab={() => setActiveTab('app_hub')}
+                  onOpenChatTab={() => setActiveTab('ai_chat')}
+                  onOpenHomeTab={() => setActiveTab('home')}
+                  onDeletePost={handleDeleteCommunityPost}
+                  onToggleLike={handleToggleLikePost}
+                  onToggleSave={handleToggleSavePost}
+                  onToggleFollow={handleToggleFollowUser}
                 />
               )}
             </main>

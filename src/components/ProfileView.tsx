@@ -1,20 +1,37 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   BadgeCheck,
+  Bookmark,
   Check,
   Compass,
   Copy,
   Globe,
+  Heart,
+  LayoutGrid,
   LogOut,
+  MessageSquare,
   Palette,
+  Plus,
   Rocket,
   SlidersHorizontal,
   Terminal,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  Users,
   X,
   Zap,
 } from 'lucide-react';
-import { AvatarBadgeId, SavedWebsite, ThemeMode, UserAccessGrant, UserProfile } from '../types';
+import {
+  AvatarBadgeId,
+  CommunityFollow,
+  CommunityPost,
+  CommunityReaction,
+  ThemeMode,
+  UserAccessGrant,
+  UserProfile,
+} from '../types';
 import {
   formatRemainingAccessLabel,
   isLifetimeGrant,
@@ -23,15 +40,30 @@ import {
 
 interface ProfileViewProps {
   profile: UserProfile;
-  websites: SavedWebsite[];
   highScore: number;
   currentUser: User;
   isOwner: boolean;
   userAccessGrant: UserAccessGrant | null;
+  posts: CommunityPost[];
+  follows: CommunityFollow[];
+  likes: CommunityReaction[];
+  saves: CommunityReaction[];
   onSignOut: () => Promise<void>;
   onUpdateProfile: (next: UserProfile) => void;
-  onSelectAppTab?: () => void;
+  onOpenChatTab?: () => void;
+  onOpenHomeTab?: () => void;
+  onDeletePost?: (postId: string) => Promise<void>;
+  onToggleLike?: (postId: string) => Promise<void>;
+  onToggleSave?: (postId: string) => Promise<void>;
+  onToggleFollow?: (target: {
+    uid: string;
+    username: string;
+    displayName: string;
+  }) => Promise<void>;
 }
+
+type ProfileSectionTab = 'posts' | 'saved' | 'likes';
+type ConnectionsSheetMode = 'followers' | 'following' | 'friends' | null;
 
 const AVATAR_BADGES: Array<{
   id: AvatarBadgeId;
@@ -55,15 +87,26 @@ const THEME_MODES: Array<{ value: ThemeMode; label: string }> = [
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
   profile,
-  websites,
   highScore,
   currentUser,
   isOwner,
   userAccessGrant,
+  posts,
+  follows,
+  likes,
+  saves,
   onSignOut,
   onUpdateProfile,
+  onOpenChatTab,
+  onOpenHomeTab,
+  onDeletePost,
+  onToggleLike,
+  onToggleSave,
+  onToggleFollow,
 }) => {
   const [editingProfile, setEditingProfile] = useState(false);
+  const [profileTab, setProfileTab] = useState<ProfileSectionTab>('posts');
+  const [connectionsSheet, setConnectionsSheet] = useState<ConnectionsSheetMode>(null);
   const [nameInput, setNameInput] = useState(profile.name);
   const [bioInput, setBioInput] = useState(profile.bio);
   const [savedToast, setSavedToast] = useState(false);
@@ -95,11 +138,91 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     nameInput.trim() || currentUser.displayName || rawEmail.split('@')[0] || profile.name;
   const initialLetter = displayName.charAt(0).toUpperCase() || 'M';
 
-  const freeApps = websites.filter((w) => w.tier === 'free');
-  const paidApps = websites.filter((w) => w.tier === 'paid');
+  // Followers, Following, Friends (mutual follows — matched by uid or username)
+  const followerRows = useMemo(
+    () =>
+      follows.filter(
+        (f) =>
+          f.targetUid === currentUser.uid ||
+          (cleanUsername && normalizeAccessUsername(f.targetUsername) === cleanUsername)
+      ),
+    [follows, currentUser.uid, cleanUsername]
+  );
+  const followingRows = useMemo(
+    () =>
+      follows.filter(
+        (f) =>
+          f.followerUid === currentUser.uid ||
+          (cleanUsername && normalizeAccessUsername(f.followerUsername) === cleanUsername)
+      ),
+    [follows, currentUser.uid, cleanUsername]
+  );
+
+  const followerUidSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const f of followerRows) {
+      set.add(f.followerUid);
+      const u = normalizeAccessUsername(f.followerUsername);
+      if (u) set.add(u);
+    }
+    return set;
+  }, [followerRows]);
+
+  const followingUidSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const f of followingRows) {
+      set.add(f.targetUid);
+      const u = normalizeAccessUsername(f.targetUsername);
+      if (u) set.add(u);
+    }
+    return set;
+  }, [followingRows]);
+
+  const friendRows = useMemo(
+    () =>
+      followingRows.filter(
+        (f) =>
+          followerUidSet.has(f.targetUid) ||
+          followerUidSet.has(normalizeAccessUsername(f.targetUsername))
+      ),
+    [followingRows, followerUidSet]
+  );
+
+  // Posts, Saved, Likes
+  const myPosts = useMemo(
+    () => posts.filter((p) => p.authorUid === currentUser.uid),
+    [posts, currentUser.uid]
+  );
+
+  const mySavedPostIdSet = useMemo(
+    () => new Set(saves.filter((s) => s.uid === currentUser.uid).map((s) => s.postId)),
+    [saves, currentUser.uid]
+  );
+  const myLikedPostIdSet = useMemo(
+    () => new Set(likes.filter((l) => l.uid === currentUser.uid).map((l) => l.postId)),
+    [likes, currentUser.uid]
+  );
+
+  const savedPosts = useMemo(
+    () => posts.filter((p) => mySavedPostIdSet.has(p.id)),
+    [posts, mySavedPostIdSet]
+  );
+  const likedPosts = useMemo(
+    () => posts.filter((p) => myLikedPostIdSet.has(p.id)),
+    [posts, myLikedPostIdSet]
+  );
+
+  const likeCountsByPost = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const l of likes) {
+      map[l.postId] = (map[l.postId] || 0) + 1;
+    }
+    return map;
+  }, [likes]);
 
   const hasGrantedApps = Boolean(userAccessGrant && userAccessGrant.appIds.length > 0);
-  const accessStatus = hasGrantedApps && userAccessGrant ? formatRemainingAccessLabel(userAccessGrant, nowMs) : null;
+  const accessStatus =
+    hasGrantedApps && userAccessGrant ? formatRemainingAccessLabel(userAccessGrant, nowMs) : null;
 
   const renderAccountStatusPill = () => {
     if (accessStatus) {
@@ -119,7 +242,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
     return (
       <div className="inline-flex items-center justify-center px-4 py-1.5 rounded-full bg-slate-200/70 dark:bg-[#141923] border border-slate-300/60 dark:border-[#242C3D] text-xs font-medium text-slate-600 dark:text-slate-400">
-        No Active Plan · Share {handleSlug}
+        {isOwner ? 'OWNER ACCOUNT' : `FREE USER · ${handleSlug}`}
       </div>
     );
   };
@@ -153,13 +276,52 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
   };
 
+  const activeTabPosts =
+    profileTab === 'posts' ? myPosts : profileTab === 'saved' ? savedPosts : likedPosts;
+
+  const sheetPeople = useMemo(() => {
+    if (connectionsSheet === 'followers') {
+      return followerRows.map((f) => ({
+        uid: f.followerUid,
+        username: f.followerUsername,
+        displayName: f.followerName,
+      }));
+    }
+    if (connectionsSheet === 'following') {
+      return followingRows.map((f) => ({
+        uid: f.targetUid,
+        username: f.targetUsername,
+        displayName: f.targetName,
+      }));
+    }
+    if (connectionsSheet === 'friends') {
+      return friendRows.map((f) => ({
+        uid: f.targetUid,
+        username: f.targetUsername,
+        displayName: f.targetName,
+      }));
+    }
+    return [];
+  }, [connectionsSheet, followerRows, followingRows, friendRows]);
+
   return (
     <div className="flex flex-col h-full overflow-y-auto px-4 pt-4 pb-6 space-y-4 bg-[#F6F7FB] dark:bg-[#0A0C10]">
-      <h2 className="text-base font-bold tracking-tight text-slate-900 dark:text-white text-center">
-        Profile
-      </h2>
+      <div className="relative flex items-center justify-center">
+        <h2 className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
+          Profile
+        </h2>
+        <button
+          type="button"
+          onClick={() => setEditingProfile(true)}
+          aria-label="Edit Profile"
+          title="Edit Profile & Theme"
+          className="absolute right-0 w-11 h-11 rounded-xl flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-[#141923] hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+        >
+          <SlidersHorizontal className="w-4 h-4" />
+        </button>
+      </div>
 
-      {/* Centered Hero Avatar + Handle + Account Active Status */}
+      {/* Centered Hero Avatar + Handle + Status */}
       <div className="flex flex-col items-center text-center pt-1">
         <div
           className="w-[88px] h-[88px] rounded-full flex items-center justify-center border-2 border-[#38BDF8] shadow-md"
@@ -202,32 +364,46 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         <div className="mt-3">{renderAccountStatusPill()}</div>
       </div>
 
-      {/* 3-Column Stats Bar */}
-      <div className="rounded-2xl bg-white dark:bg-[#111622] border border-slate-200/80 dark:border-[#1E2638] grid grid-cols-3 divide-x divide-slate-200/80 dark:divide-[#1E2638] py-3.5">
-        <div className="flex flex-col items-center justify-center px-2">
+      {/* Top Red Circle: 3-Column Social Stats Bar (Followers | Following | Friends) */}
+      <div className="rounded-2xl bg-white dark:bg-[#111622] border border-slate-200/80 dark:border-[#1E2638] grid grid-cols-3 divide-x divide-slate-200/80 dark:divide-[#1E2638] py-2">
+        <button
+          type="button"
+          onClick={() => setConnectionsSheet('followers')}
+          className="min-h-[52px] flex flex-col items-center justify-center px-2 hover:bg-slate-50 dark:hover:bg-[#161D2C] rounded-l-2xl transition-colors cursor-pointer"
+        >
           <span className="text-base font-bold text-slate-900 dark:text-white tabular-nums">
-            {freeApps.length}
+            {followerRows.length}
           </span>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Free Apps</span>
-        </div>
-        <div className="flex flex-col items-center justify-center px-2">
+          <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Followers</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setConnectionsSheet('following')}
+          className="min-h-[52px] flex flex-col items-center justify-center px-2 hover:bg-slate-50 dark:hover:bg-[#161D2C] transition-colors cursor-pointer"
+        >
           <span className="text-base font-bold text-slate-900 dark:text-white tabular-nums">
-            {paidApps.length}
+            {followingRows.length}
           </span>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Paid Apps</span>
-        </div>
-        <div className="flex flex-col items-center justify-center px-2">
-          <span className="text-base font-bold text-emerald-500 tabular-nums">{highScore}</span>
-          <span className="text-[11px] text-emerald-500 font-medium mt-0.5">2048 Best</span>
-        </div>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Following</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setConnectionsSheet('friends')}
+          className="min-h-[52px] flex flex-col items-center justify-center px-2 hover:bg-slate-50 dark:hover:bg-[#161D2C] rounded-r-2xl transition-colors cursor-pointer"
+        >
+          <span className="text-base font-bold text-emerald-500 tabular-nums">
+            {friendRows.length}
+          </span>
+          <span className="text-[11px] text-emerald-500 font-medium mt-0.5">Friends 🤝</span>
+        </button>
       </div>
 
-      {/* Wallet / Quick Action Card */}
+      {/* Middle Red Circle: Wallet Card with Top-Up Action (Unchanged) */}
       <div className="rounded-2xl bg-white dark:bg-[#111622] border border-slate-200/80 dark:border-[#1E2638] px-4 py-3.5 flex items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span className="text-[10px] font-semibold tracking-wider uppercase text-slate-500 dark:text-slate-400">
-              MEXI SCORE WALLET
+              MEXI POINTS WALLET
             </span>
             <span className="px-1.5 py-[1px] rounded bg-teal-500/15 text-teal-400 text-[10px] font-semibold">
               Live
@@ -239,12 +415,187 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
         <button
           type="button"
-          onClick={() => setEditingProfile(true)}
-          className="min-h-[40px] px-4 py-2 rounded-xl bg-[#5458F7] hover:bg-[#494DE8] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+          onClick={() => onOpenChatTab?.()}
+          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#5458F7] hover:bg-[#494DE8] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer whitespace-nowrap"
         >
-          <SlidersHorizontal className="w-3.5 h-3.5" />
-          Edit Profile
+          <MessageSquare className="w-3.5 h-3.5" />
+          Top-Up
         </button>
+      </div>
+
+      {/* Bottom Red Circle: 3-Tab Profile Section Switcher (Posts | Saved | Likes) */}
+      <div className="space-y-4">
+        <div className="grid grid-cols-3 border-b border-slate-200/80 dark:border-[#1E2638]">
+          {(
+            [
+              {
+                id: 'posts',
+                label: `Posts (${myPosts.length})`,
+                Icon: LayoutGrid,
+              },
+              {
+                id: 'saved',
+                label: `Saved (${savedPosts.length})`,
+                Icon: Bookmark,
+              },
+              {
+                id: 'likes',
+                label: `Likes (${likedPosts.length})`,
+                Icon: Heart,
+              },
+            ] as Array<{
+              id: ProfileSectionTab;
+              label: string;
+              Icon: React.ComponentType<{ className?: string }>;
+            }>
+          ).map((tab) => {
+            const active = profileTab === tab.id;
+            const IconComp = tab.Icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setProfileTab(tab.id)}
+                className={`min-h-[44px] px-1 flex items-center justify-center gap-1.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                  active
+                    ? 'border-[#06B6D4] text-slate-900 dark:text-white'
+                    : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <IconComp className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#06B6D4]' : ''}`} />
+                <span className="truncate">{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {activeTabPosts.length === 0 ? (
+          <div className="py-8 flex flex-col items-center justify-center text-center">
+            <div className="w-12 h-12 rounded-full bg-slate-200/80 dark:bg-[#171E2C] text-slate-500 dark:text-slate-400 flex items-center justify-center">
+              {profileTab === 'posts' ? (
+                <LayoutGrid className="w-5 h-5" />
+              ) : profileTab === 'saved' ? (
+                <Bookmark className="w-5 h-5" />
+              ) : (
+                <Heart className="w-5 h-5" />
+              )}
+            </div>
+            <div className="mt-3 text-sm font-bold text-slate-900 dark:text-white">
+              {profileTab === 'posts'
+                ? 'No Posts Uploaded Yet'
+                : profileTab === 'saved'
+                  ? 'No Saved Posts Yet'
+                  : 'No Liked Posts Yet'}
+            </div>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-[260px]">
+              {profileTab === 'posts'
+                ? 'Photos and updates you publish to the community feed will appear here.'
+                : profileTab === 'saved'
+                  ? 'Tap Save on any post in the Home community feed to keep it here.'
+                  : 'Tap Like on posts in the Home community feed to collect them here.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => onOpenHomeTab?.()}
+              className="mt-4 min-h-[42px] px-4 rounded-xl bg-slate-200/80 dark:bg-[#171E2E] hover:bg-slate-300/80 dark:hover:bg-[#1F293D] text-xs font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {profileTab === 'posts' ? 'Publish on Home Feed' : 'Browse Home Feed'}
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {activeTabPosts.map((post) => {
+              const liked = myLikedPostIdSet.has(post.id);
+              const saved = mySavedPostIdSet.has(post.id);
+              const isMine = post.authorUid === currentUser.uid;
+              const likeTotal = likeCountsByPost[post.id] || 0;
+
+              return (
+                <div
+                  key={post.id}
+                  className="rounded-2xl bg-white dark:bg-[#111622] border border-slate-200/80 dark:border-[#1E2638] p-3 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onOpenHomeTab?.()}
+                      className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
+                    >
+                      <div
+                        className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0"
+                        style={{ backgroundColor: post.authorAvatarColor }}
+                      >
+                        {post.authorName.charAt(0).toUpperCase() || 'M'}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          {post.authorName}
+                        </div>
+                        <div className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                          @{post.authorUsername}
+                        </div>
+                      </div>
+                    </button>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onToggleLike?.(post.id)}
+                        aria-label="Toggle Like"
+                        className={`min-h-[36px] px-2.5 rounded-lg inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer ${
+                          liked
+                            ? 'bg-rose-500/15 text-rose-400'
+                            : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#171E2E]'
+                        }`}
+                      >
+                        <Heart className={`w-3.5 h-3.5 ${liked ? 'fill-current' : ''}`} />
+                        <span className="tabular-nums">{likeTotal}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onToggleSave?.(post.id)}
+                        aria-label="Toggle Save"
+                        className={`min-h-[36px] px-2.5 rounded-lg inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer ${
+                          saved
+                            ? 'bg-cyan-500/15 text-[#06B6D4]'
+                            : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#171E2E]'
+                        }`}
+                      >
+                        <Bookmark className={`w-3.5 h-3.5 ${saved ? 'fill-current' : ''}`} />
+                      </button>
+                      {(isMine || isOwner) && profileTab === 'posts' && (
+                        <button
+                          type="button"
+                          onClick={() => onDeletePost?.(post.id)}
+                          aria-label="Delete Post"
+                          className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-slate-400 hover:text-red-400 hover:bg-red-500/10 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {post.text && (
+                    <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-wrap break-words">
+                      {post.text}
+                    </p>
+                  )}
+
+                  {post.imageDataUrl && (
+                    <img
+                      src={post.imageDataUrl}
+                      alt={`Post by ${post.authorName}`}
+                      referrerPolicy="no-referrer"
+                      className="w-full max-h-[220px] object-cover rounded-xl bg-slate-100 dark:bg-[#0A0C10]"
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Prominent Sign Out Button */}
@@ -259,6 +610,111 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           {signingOut ? 'Signing Out...' : 'Sign Out'}
         </button>
       </div>
+
+      {/* Followers / Following / Friends Sheet */}
+      {connectionsSheet && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+          style={{
+            paddingTop: 'env(safe-area-inset-top)',
+            paddingBottom: 'env(safe-area-inset-bottom)',
+          }}
+        >
+          <div className="w-full max-w-md max-h-[85%] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#111622] border border-slate-200 dark:border-[#1E2638] p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white capitalize">
+                  {connectionsSheet === 'friends' ? 'Friends 🤝' : connectionsSheet}
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {connectionsSheet === 'friends'
+                    ? 'Mutual followers appear here automatically'
+                    : connectionsSheet === 'followers'
+                      ? 'Members following your account'
+                      : 'Members you follow on the Home feed'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConnectionsSheet(null)}
+                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Close Connections"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {sheetPeople.length === 0 ? (
+              <div className="py-8 flex flex-col items-center text-center">
+                <div className="w-11 h-11 rounded-full bg-slate-100 dark:bg-[#171E2C] text-slate-400 flex items-center justify-center">
+                  <Users className="w-5 h-5" />
+                </div>
+                <p className="mt-3 text-xs text-slate-500 dark:text-slate-400 max-w-[240px]">
+                  No {connectionsSheet} yet. Discover members and follow people from the Home feed!
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConnectionsSheet(null);
+                    onOpenHomeTab?.();
+                  }}
+                  className="mt-3 min-h-[40px] px-4 rounded-xl bg-[#5458F7] text-white text-xs font-semibold cursor-pointer"
+                >
+                  Open Home Feed
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {sheetPeople.map((person) => {
+                  const isFollowing = followingUidSet.has(person.uid);
+                  const isFriend = isFollowing && followerUidSet.has(person.uid);
+                  return (
+                    <div
+                      key={person.uid}
+                      className="rounded-2xl bg-slate-50 dark:bg-[#0D111B] border border-slate-200/80 dark:border-[#1E2638] px-3.5 py-2.5 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-full bg-[#1E6F2B] text-white text-xs font-bold flex items-center justify-center shrink-0">
+                          {person.displayName.charAt(0).toUpperCase() || 'M'}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                            {person.displayName}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                            @{person.username}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onToggleFollow?.(person)}
+                        className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                          isFollowing
+                            ? 'bg-slate-200 dark:bg-[#1B2233] text-slate-800 dark:text-slate-200'
+                            : 'bg-[#5458F7] text-white'
+                        }`}
+                      >
+                        {isFollowing ? (
+                          <>
+                            <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
+                            {isFriend ? 'Friends 🤝' : 'Following'}
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus className="w-3.5 h-3.5" />
+                            Follow Back
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Edit Profile Modal Sheet */}
       {editingProfile && (
@@ -280,7 +736,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <button
                 type="button"
                 onClick={() => setEditingProfile(false)}
-                className="min-w-[38px] min-h-[38px] rounded-xl flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                 aria-label="Close Edit Profile"
               >
                 <X className="w-5 h-5" />
@@ -312,7 +768,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         key={mode.value}
                         type="button"
                         onClick={() => onUpdateProfile({ ...profile, themeMode: mode.value })}
-                        className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                        className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                           active
                             ? 'bg-white dark:bg-[#1B202B] text-slate-900 dark:text-slate-100 shadow-xs'
                             : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -370,7 +826,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   type="text"
                   value={nameInput}
                   onChange={(e) => setNameInput(e.target.value)}
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#242B3D] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#242B3D] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
 
@@ -383,12 +839,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     type="text"
                     readOnly
                     value={handleSlug}
-                    className="flex-1 min-h-[42px] px-3 rounded-xl bg-slate-100 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#242B3D] text-sm text-slate-600 dark:text-slate-300 focus:outline-none"
+                    className="flex-1 min-h-[44px] px-3 rounded-xl bg-slate-100 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#242B3D] text-sm text-slate-600 dark:text-slate-300 focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={handleCopyUsername}
-                    className="min-h-[42px] px-3.5 rounded-xl bg-slate-200 dark:bg-[#1B202B] text-xs font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-[44px] px-3.5 rounded-xl bg-slate-200 dark:bg-[#1B202B] text-xs font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     {copiedUsername ? (
                       <>
