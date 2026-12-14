@@ -995,36 +995,53 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                                       }`}
                                     >
                                       <div className="flex items-center justify-between gap-2">
-                                        <div className="flex items-center gap-2 min-w-0">
-                                          <div
-                                            key={isJustUnlocked ? 'u-anim' : isJustLocked ? 'l-anim' : isUnlocked ? 'u' : 'l'}
-                                            className={`relative w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
-                                              isJustUnlocked
-                                                ? 'animate-mexi-unlock'
-                                                : isJustLocked
-                                                  ? 'animate-mexi-lock'
-                                                  : ''
-                                            }`}
-                                            style={{
-                                              backgroundColor: isUnlocked
-                                                ? '#10B98122'
-                                                : `${appItem?.accentColor || '#64748B'}22`,
-                                              color: isUnlocked
-                                                ? '#10B981'
-                                                : appItem?.accentColor || '#94A3B8',
-                                            }}
-                                          >
+                                        <div className="flex items-center gap-2.5 min-w-0">
+                                          <div className="relative w-9 h-9 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] flex items-center justify-center shrink-0">
                                             {isJustUnlocked && (
-                                              <span className="absolute inset-0 rounded-lg border-2 border-emerald-400 animate-mexi-ring pointer-events-none" />
+                                              <span className="absolute inset-0 rounded-xl border-2 border-emerald-400 animate-mexi-ring pointer-events-none" />
                                             )}
                                             {isJustLocked && (
-                                              <span className="absolute inset-0 rounded-lg border-2 border-amber-400 animate-mexi-ring pointer-events-none" />
+                                              <span className="absolute inset-0 rounded-xl border-2 border-amber-400 animate-mexi-ring pointer-events-none" />
                                             )}
-                                            {isUnlocked || unlockedViaAll ? (
-                                              <LockOpen className="w-3.5 h-3.5" />
-                                            ) : (
-                                              <Lock className="w-3.5 h-3.5" />
-                                            )}
+                                            <div
+                                              className="w-full h-full rounded-xl flex items-center justify-center text-xs font-bold"
+                                              style={{
+                                                backgroundColor: isAllRow
+                                                  ? '#10B98122'
+                                                  : `${appItem?.accentColor || '#7C3AED'}22`,
+                                                color: isAllRow
+                                                  ? '#10B981'
+                                                  : appItem?.accentColor || '#A78BFA',
+                                              }}
+                                            >
+                                              {isAllRow ? (
+                                                <ShieldCheck className="w-4 h-4" />
+                                              ) : (
+                                                appTitle.charAt(0).toUpperCase()
+                                              )}
+                                            </div>
+                                            <span
+                                              key={
+                                                isJustUnlocked
+                                                  ? 'u-anim'
+                                                  : isJustLocked
+                                                    ? 'l-anim'
+                                                    : isUnlocked || unlockedViaAll
+                                                      ? 'open'
+                                                      : 'locked'
+                                              }
+                                              className={`absolute -bottom-1 -right-1 w-4 h-4 rounded-full border border-white dark:border-[#0A0C10] flex items-center justify-center shadow-xs ${
+                                                isUnlocked || unlockedViaAll
+                                                  ? 'bg-emerald-500 text-white animate-mexi-unlock'
+                                                  : 'bg-[#1B202B] text-amber-300 animate-mexi-lock'
+                                              }`}
+                                            >
+                                              {isUnlocked || unlockedViaAll ? (
+                                                <LockOpen className="w-2.5 h-2.5" />
+                                              ) : (
+                                                <Lock className="w-2.5 h-2.5" />
+                                              )}
+                                            </span>
                                           </div>
                                           <div className="min-w-0">
                                             <div className="text-[11.5px] font-semibold text-slate-900 dark:text-slate-100 truncate">
@@ -1377,14 +1394,24 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                         className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] px-3.5 py-2.5 flex items-center justify-between gap-3"
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <div
-                            className="w-9 h-9 rounded-xl flex items-center justify-center text-sm font-bold shrink-0"
-                            style={{
-                              backgroundColor: `${app.accentColor}22`,
-                              color: app.accentColor,
-                            }}
-                          >
-                            {app.name.charAt(0).toUpperCase()}
+                          <div className="relative w-9 h-9 rounded-xl shrink-0">
+                            <div
+                              className="w-full h-full rounded-xl flex items-center justify-center text-sm font-bold"
+                              style={{
+                                backgroundColor: `${app.accentColor}22`,
+                                color: app.accentColor,
+                              }}
+                            >
+                              {app.name.charAt(0).toUpperCase()}
+                            </div>
+                            {app.tier === 'paid' && (
+                              <span
+                                className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full border border-white dark:border-[#0A0C10] bg-emerald-500 text-white flex items-center justify-center shadow-xs"
+                                title="Unlocked for Owner"
+                              >
+                                <LockOpen className="w-2.5 h-2.5" />
+                              </span>
+                            )}
                           </div>
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">

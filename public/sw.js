@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mexi-live-v53';
+const CACHE_NAME = 'mexi-live-v55';
 
 self.addEventListener('install', () => {
   self.skipWaiting();

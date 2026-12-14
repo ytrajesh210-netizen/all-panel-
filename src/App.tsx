@@ -188,7 +188,7 @@ export default function App() {
       claimedPinHashesRef.current = new Set();
       return;
     }
-    if (isOwner || !currentUserAccess || currentUserAccess.appIds.length === 0) return;
+    if (!currentUserAccess || currentUserAccess.appIds.length === 0) return;
     const now = Date.now();
     const entries = currentUserAccess.appGrants
       ? Object.values(currentUserAccess.appGrants)
@@ -202,10 +202,10 @@ export default function App() {
       setNowMs(Date.now());
     }, 1_000);
     return () => window.clearInterval(timer);
-  }, [currentUser, currentUserAccess, isOwner]);
+  }, [currentUser, currentUserAccess]);
 
   useEffect(() => {
-    if (!currentUser || !hasCloudSnapshot || isOwner) return;
+    if (!currentUser || !hasCloudSnapshot || (isOwner && !currentUserAccess)) return;
     const hasUnlockedGrants = Boolean(
       currentUserAccess &&
         currentUserAccess.appIds.length > 0 &&
@@ -240,7 +240,7 @@ export default function App() {
   }, [currentUser, currentUserAccess, hasCloudSnapshot, isOwner, nowMs]);
 
   useEffect(() => {
-    if (!currentUser || !hasCloudSnapshot || isOwner) return;
+    if (!currentUser || !hasCloudSnapshot || (isOwner && !currentUserAccess)) return;
     const nextPinMap: Record<string, string> = {
       ...(currentUserAccess?.appPinHashes || {}),
     };
@@ -303,15 +303,15 @@ export default function App() {
       const prevHash = prevPins[appId];
       const nextHash = appPinHashes[appId];
       if (prevHash !== nextHash) {
-        const hasPersonalPin =
-          !isOwner &&
-          Boolean(currentUserAccess?.appPinHashes?.[appId] || currentUserAccess?.pinHash);
+        const hasPersonalPin = Boolean(
+          currentUserAccess?.appPinHashes?.[appId] || currentUserAccess?.pinHash
+        );
         const appRevoked = isAppPinRevoked(nextHash);
         if (!hasPersonalPin) {
           const hadUnlocked = Boolean(unlockedMap[appId]);
           if (hadUnlocked || appRevoked) {
             removeUnlockedPaidApp(currentUser.uid, appId);
-            if (!isOwner && (hadUnlocked || appRevoked)) {
+            if (!(isOwner && !currentUserAccess) && (hadUnlocked || appRevoked)) {
               revokedForUser = true;
             }
           }
@@ -388,7 +388,11 @@ export default function App() {
 
   const websites = useMemo(() => {
     if (!hasCloudSnapshot) {
-      return localWebsites;
+      return isOwner ? localWebsites : [];
+    }
+
+    if (!isOwner) {
+      return cloudApps;
     }
 
     const cloudIds = new Set(cloudApps.map((app) => app.id));
@@ -397,7 +401,7 @@ export default function App() {
     );
 
     return [...cloudApps, ...customLocalPart];
-  }, [cloudApps, hasCloudSnapshot, localWebsites]);
+  }, [cloudApps, hasCloudSnapshot, isOwner, localWebsites]);
 
   const visibleWebsites = useMemo(() => {
     return websites.filter((site) => {
@@ -555,30 +559,40 @@ export default function App() {
               </button>
             ))}
           </nav>
-          <a
-            href="/api/download-android-zip"
-            download="Mexi-Android.zip"
-            className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
-          >
-            Export Android Project
-          </a>
+          {isOwner && (
+            <a
+              href="/api/download-android-zip"
+              download="Mexi-Android.zip"
+              className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+            >
+              Export Android Project
+            </a>
+          )}
         </header>
 
-        <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[430px_1fr] lg:grid-rows-[minmax(0,1fr)] lg:gap-6">
+        <div
+          className={`flex-1 min-h-0 flex flex-col ${
+            isOwner
+              ? 'lg:grid lg:grid-cols-[430px_1fr] lg:grid-rows-[minmax(0,1fr)] lg:gap-6'
+              : 'lg:max-w-[460px] lg:mx-auto lg:w-full'
+          }`}
+        >
           <section className="flex-1 flex flex-col h-full min-h-0 bg-[#F6F7FB] dark:bg-[#0A0C10] lg:rounded-3xl lg:border lg:border-slate-200/90 lg:dark:border-[#282E3D] lg:overflow-hidden lg:shadow-sm">
             {!isAndroidShell && (
               <div className="lg:hidden h-12 px-4 border-b border-slate-200/80 dark:border-[#282E3D] bg-white/90 dark:bg-[#14171F]/90 backdrop-blur-md flex items-center justify-between shrink-0">
                 <span className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100">
                   Mexi
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setMobileCodeOpen(true)}
-                  className="min-h-[38px] px-3 rounded-xl bg-slate-100 dark:bg-[#1B202B] text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                >
-                  <Code2 className="w-3.5 h-3.5" />
-                  Android Code
-                </button>
+                {isOwner && (
+                  <button
+                    type="button"
+                    onClick={() => setMobileCodeOpen(true)}
+                    className="min-h-[38px] px-3 rounded-xl bg-slate-100 dark:bg-[#1B202B] text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <Code2 className="w-3.5 h-3.5" />
+                    Android Code
+                  </button>
+                )}
               </div>
             )}
 
@@ -666,13 +680,15 @@ export default function App() {
             </nav>
           </section>
 
-          <aside className="hidden lg:flex flex-col min-h-0">
-            <AndroidProjectExplorer />
-          </aside>
+          {isOwner && (
+            <aside className="hidden lg:flex flex-col min-h-0">
+              <AndroidProjectExplorer />
+            </aside>
+          )}
         </div>
       </div>
 
-      {!isAndroidShell && mobileCodeOpen && (
+      {isOwner && !isAndroidShell && mobileCodeOpen && (
         <div className="fixed inset-0 z-50 lg:hidden bg-[#0A0C10] flex flex-col">
           <div className="h-14 px-4 border-b border-[#282E3D] flex items-center justify-between text-slate-100 shrink-0">
             <span className="text-sm font-semibold">Mexi Android Studio Project</span>

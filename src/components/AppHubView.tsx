@@ -281,10 +281,11 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   const cloudPinnedIds = visibility.pinnedAppIds || [];
   const isSitePinned = useCallback(
     (appId: string) => {
+      if (!isOwner) return cloudPinnedIds.includes(appId);
       if (userPinnedIds.includes(appId)) return true;
       return cloudPinnedIds.includes(appId) && !userUnpinnedCloudIds.includes(appId);
     },
-    [cloudPinnedIds, userPinnedIds, userUnpinnedCloudIds]
+    [cloudPinnedIds, isOwner, userPinnedIds, userUnpinnedCloudIds]
   );
 
   const pinnedApps = filteredWebsites.filter((site) => isSitePinned(site.id));
@@ -467,11 +468,13 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   };
 
   const openAddModal = (defaultTier: AppTier = 'paid') => {
+    if (!isOwner) return;
     resetPublishForm(defaultTier);
     setShowAddDialog(true);
   };
 
   const openEditModal = (app: SavedWebsite) => {
+    if (!isOwner) return;
     setEditingId(app.id);
     setSiteName(app.name);
     setSiteUrl(app.url);
@@ -485,6 +488,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
 
   const handleTogglePinSite = useCallback(
     async (site: SavedWebsite) => {
+      if (!isOwner) return;
       setMenuOpenId(null);
       const currentlyPinned = isSitePinned(site.id);
 
@@ -748,6 +752,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
 
   const handlePublishWebsite = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isOwner) return;
     const cleanUrl = siteUrl.trim();
     if (!cleanUrl || !cleanUrl.includes('.')) {
       setUrlError('Enter a valid website address (e.g. tradingview.com)');
@@ -854,13 +859,17 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     return (
       <div
         key={`${keyPrefix}_${site.id}`}
-        onPointerDown={() => startLongPress(`${keyPrefix}_${site.id}`)}
-        onPointerUp={cancelLongPress}
-        onPointerLeave={cancelLongPress}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          setMenuOpenId(isMenuOpen ? null : `${keyPrefix}_${site.id}`);
-        }}
+        onPointerDown={isOwner ? () => startLongPress(`${keyPrefix}_${site.id}`) : undefined}
+        onPointerUp={isOwner ? cancelLongPress : undefined}
+        onPointerLeave={isOwner ? cancelLongPress : undefined}
+        onContextMenu={
+          isOwner
+            ? (e) => {
+                e.preventDefault();
+                setMenuOpenId(isMenuOpen ? null : `${keyPrefix}_${site.id}`);
+              }
+            : undefined
+        }
         className="relative flex flex-col items-center"
       >
         <button
@@ -930,7 +939,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
           {site.name}
         </button>
 
-        {isMenuOpen && (
+        {isOwner && isMenuOpen && (
           <div className="absolute right-0 top-14 z-20 w-36 rounded-xl bg-white dark:bg-[#1B202B] border border-slate-200 dark:border-[#282E3D] shadow-lg py-1">
             <button
               type="button"
@@ -961,7 +970,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
                 Remove
               </button>
             )}
-            {isOwner && cloudApps.some((c) => c.id === site.id) && (
+            {cloudApps.some((c) => c.id === site.id) && (
               <button
                 type="button"
                 onClick={() => {
