@@ -30,8 +30,8 @@ import {
   isPermissionDeniedError,
 } from '../services/communityFirestore';
 import { normalizeAccessUsername } from '../utils/storage';
-import feedFootballImg from '../assets/images/feed_football_shot_1797240463620.jpg';
-import feedChartImg from '../assets/images/feed_trading_chart_1797240463551.jpg';
+import feedCoupeImg from '../assets/images/dk_night_coupe_1797246154864.jpg';
+import feedStudioImg from '../assets/images/dk_studio_glow_1797246154750.jpg';
 import presetSneakerImg from '../assets/images/preset_sneaker_track_1797242418341.jpg';
 import presetWorkspaceImg from '../assets/images/preset_dark_workspace_1797242419205.jpg';
 import presetSkylineImg from '../assets/images/preset_city_skyline_1797242419107.jpg';
@@ -51,25 +51,25 @@ interface ShowcasePost extends CommunityPost {
 
 const OFFICIAL_SHOWCASE_POSTS: ShowcasePost[] = [
   {
-    id: 'official_dk_football',
+    id: 'official_dk_coupe',
     authorUid: 'dk_official_showcase',
     authorUsername: 'dk_official',
     authorName: 'DK Official',
     authorAvatarColor: '#5458F7',
-    text: 'Matchday highlights under stadium lights. Share your photos and updates with the community.',
-    imageDataUrl: feedFootballImg,
+    text: 'Midnight city drive under neon lights. Share your photos and updates with the community.',
+    imageDataUrl: feedCoupeImg,
     createdAt: Date.now() - 3 * 60 * 60 * 1000,
     isOfficialShowcase: true,
     displayDateLabel: 'DK Official',
   },
   {
-    id: 'official_dk_chart',
+    id: 'official_dk_studio',
     authorUid: 'dk_official_showcase',
     authorUsername: 'dk_official',
     authorName: 'DK Official',
     authorAvatarColor: '#059669',
-    text: 'Clean chart setups & daily visual drops. Tap + Post anytime to upload a photo.',
-    imageDataUrl: feedChartImg,
+    text: 'Clean desk setups & daily visual drops. Tap + Post anytime to upload a photo.',
+    imageDataUrl: feedStudioImg,
     createdAt: Date.now() - 8 * 60 * 60 * 1000,
     isOfficialShowcase: true,
     displayDateLabel: 'DK Official',

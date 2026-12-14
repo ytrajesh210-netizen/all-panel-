@@ -145,6 +145,7 @@ declare global {
       openWebsite: (name: string, url: string) => void;
       closeLiveShell: () => void;
       startGoogleSignIn?: (webClientId: string) => void;
+      openExternalUrl?: (url: string) => void;
     };
     __mexiResolveGoogleAuth?: (idToken: string | null, errorMsg: string | null) => void;
   }

@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -107,6 +108,12 @@ private class MexiJsBridge(
     @JavascriptInterface
     fun startGoogleSignIn(webClientId: String) {
         mainHandler.post { onStartGoogleSignIn(webClientId) }
+    }
+
+    @JavascriptInterface
+    fun openExternalUrl(url: String) {
+        if (url.isBlank()) return
+        mainHandler.post { onOpenSite("External", url) }
     }
 }
 
@@ -250,7 +257,37 @@ fun WebViewScreen(
                             MexiJsBridge(
                                 mainHandler = Handler(Looper.getMainLooper()),
                                 onOpenSite = { siteName, siteUrl ->
-                                    onOpenExternalSite?.invoke(siteName, siteUrl)
+                                    if (siteName == "External") {
+                                        runCatching {
+                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(siteUrl)).apply {
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                            ctx.startActivity(intent)
+                                        }.onFailure {
+                                            if (siteUrl.startsWith("whatsapp://")) {
+                                                val parsed = Uri.parse(siteUrl)
+                                                val phone = parsed.getQueryParameter("phone").orEmpty()
+                                                val text = parsed.getQueryParameter("text").orEmpty()
+                                                val fallbackUrl = buildString {
+                                                    append("https://wa.me/")
+                                                    append(phone)
+                                                    if (text.isNotBlank()) {
+                                                        append("?text=")
+                                                        append(Uri.encode(text))
+                                                    }
+                                                }
+                                                runCatching {
+                                                    ctx.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl)).apply {
+                                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        onOpenExternalSite?.invoke(siteName, siteUrl)
+                                    }
                                 },
                                 onCloseShell = onClose,
                                 onStartGoogleSignIn = launchGoogleSignIn
@@ -266,11 +303,18 @@ fun WebViewScreen(
                         ): Boolean {
                             val targetUri = request?.url ?: return false
                             val scheme = targetUri.scheme?.lowercase()
-                            if (scheme == "http" || scheme == "https") {
+                            val host = targetUri.host?.lowercase() ?: ""
+                            val isWhatsappHttp = (scheme == "http" || scheme == "https") &&
+                                (host == "wa.me" || host == "api.whatsapp.com" || host == "chat.whatsapp.com")
+                            if ((scheme == "http" || scheme == "https") && !isWhatsappHttp) {
                                 return false
                             }
                             runCatching {
-                                ctx.startActivity(Intent(Intent.ACTION_VIEW, targetUri))
+                                ctx.startActivity(
+                                    Intent(Intent.ACTION_VIEW, targetUri).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                )
                             }
                             return true
                         }

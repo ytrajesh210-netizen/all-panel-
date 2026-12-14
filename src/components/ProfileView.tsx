@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   ArrowLeft,
@@ -112,9 +112,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 }) => {
   const [editingProfile, setEditingProfile] = useState(false);
   const [topUpOpen, setTopUpOpen] = useState(false);
+  const [whatsappLaunching, setWhatsappLaunching] = useState(false);
   const [copiedWhatsAppLink, setCopiedWhatsAppLink] = useState(false);
-  const [copiedUserId, setCopiedUserId] = useState(false);
   const [savedContactToast, setSavedContactToast] = useState(false);
+  const launchTimerRef = useRef<number | null>(null);
   const [profileTab, setProfileTab] = useState<ProfileSectionTab>('posts');
   const [connectionsSheet, setConnectionsSheet] = useState<ConnectionsSheetMode>(null);
   const [nameInput, setNameInput] = useState(profile.name);
@@ -128,6 +129,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setNameInput(profile.name);
     setBioInput(profile.bio);
   }, [profile.name, profile.bio]);
+
+  useEffect(() => {
+    return () => {
+      if (launchTimerRef.current !== null) {
+        window.clearTimeout(launchTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!userAccessGrant || isLifetimeGrant(userAccessGrant)) return;
@@ -267,18 +276,55 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const officialWhatsappUrl = buildWhatsappUrl(officialWhatsappDigits);
   const officialPhoneDisplay = officialWhatsappDigits ? `+${officialWhatsappDigits}` : '';
   const officialRepName = 'Mexi Official Support';
+  const whatsappPrefillText = "Hello! I'm interested in Mexi\nI want Recharge";
+  const officialWhatsappPrefillUrl = officialWhatsappUrl
+    ? `${officialWhatsappUrl}?text=${encodeURIComponent(whatsappPrefillText)}`
+    : null;
+  const nativeWhatsappDeepLink = officialWhatsappDigits
+    ? `whatsapp://send?phone=${officialWhatsappDigits}&text=${encodeURIComponent(whatsappPrefillText)}`
+    : null;
+
+  const handleChatOnWhatsApp = () => {
+    if (!officialWhatsappPrefillUrl || !nativeWhatsappDeepLink) return;
+    if (launchTimerRef.current !== null) {
+      window.clearTimeout(launchTimerRef.current);
+    }
+    setWhatsappLaunching(true);
+
+    launchTimerRef.current = window.setTimeout(() => {
+      const isAndroid = typeof window !== 'undefined' && Boolean(window.MexiNative);
+      if (isAndroid) {
+        if (window.MexiNative?.openExternalUrl) {
+          window.MexiNative.openExternalUrl(nativeWhatsappDeepLink);
+        } else {
+          const anchor = document.createElement('a');
+          anchor.href = nativeWhatsappDeepLink;
+          document.body.appendChild(anchor);
+          anchor.click();
+          document.body.removeChild(anchor);
+        }
+      } else {
+        const anchor = document.createElement('a');
+        anchor.href = officialWhatsappPrefillUrl;
+        anchor.target = '_blank';
+        anchor.rel = 'noopener noreferrer';
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+      }
+
+      launchTimerRef.current = window.setTimeout(() => {
+        setWhatsappLaunching(false);
+        launchTimerRef.current = null;
+      }, 350);
+    }, 550);
+  };
 
   const handleCopyWhatsAppLink = () => {
     if (!officialWhatsappUrl) return;
     navigator.clipboard?.writeText(officialWhatsappUrl);
     setCopiedWhatsAppLink(true);
     window.setTimeout(() => setCopiedWhatsAppLink(false), 1800);
-  };
-
-  const handleCopyUid = () => {
-    navigator.clipboard?.writeText(currentUser.uid);
-    setCopiedUserId(true);
-    window.setTimeout(() => setCopiedUserId(false), 1800);
   };
 
   const handleSaveOfficialContact = () => {
@@ -374,34 +420,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </h2>
         </div>
 
-        {/* Balance Card */}
-        <div className="rounded-2xl bg-gradient-to-br from-indigo-500/10 via-white to-emerald-500/10 dark:from-[#171C3A] dark:via-[#111926] dark:to-[#0E2825] border border-slate-200/80 dark:border-[#1E2E3B] p-4 space-y-2.5 shadow-xs">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold tracking-wider uppercase text-cyan-600 dark:text-cyan-400">
-              CURRENT POINTS BALANCE
-            </span>
-            <span className="px-2.5 py-1 rounded-full bg-teal-500/15 border border-teal-500/30 text-[11px] font-semibold text-teal-600 dark:text-teal-300 whitespace-nowrap">
-              1 Point = Rs. 1 NPR
-            </span>
-          </div>
-          <div className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white tabular-nums">
-            0 Points
-          </div>
-          <button
-            type="button"
-            onClick={handleCopyUid}
-            className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition-colors cursor-pointer max-w-full"
-            title="Copy User ID"
-          >
-            <span className="truncate">User ID: {currentUser.uid}</span>
-            {copiedUserId ? (
-              <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-            ) : (
-              <Copy className="w-3 h-3 shrink-0" />
-            )}
-          </button>
-        </div>
-
         {officialWhatsappUrl ? (
           <>
             {/* Official Representative WhatsApp Card */}
@@ -423,14 +441,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <div className="text-[11px] text-emerald-600 dark:text-emerald-400 pt-0.5">
                     WhatsApp Link:
                   </div>
-                  <a
-                    href={officialWhatsappUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="block text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:underline break-all"
+                  <button
+                    type="button"
+                    onClick={handleChatOnWhatsApp}
+                    className="block text-left text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:underline break-all cursor-pointer"
                   >
                     {officialWhatsappUrl}
-                  </a>
+                  </button>
                   <div className="text-[11px] text-slate-500 dark:text-slate-400 pt-0.5">
                     Direct Contact: {officialPhoneDisplay}
                   </div>
@@ -438,18 +455,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </div>
 
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                To recharge or get points credited to your account, directly contact our representative on WhatsApp. Provide your User ID and desired points amount.
+                To recharge or get access for your account ({handleSlug}), directly contact our representative on WhatsApp.
               </p>
 
-              <a
-                href={officialWhatsappUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full min-h-[48px] px-4 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors shadow-sm"
+              <button
+                type="button"
+                onClick={handleChatOnWhatsApp}
+                disabled={whatsappLaunching}
+                className="w-full min-h-[48px] px-4 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-80 text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors shadow-sm cursor-pointer"
               >
                 <MessageSquare className="w-4 h-4" />
-                Chat on WhatsApp
-              </a>
+                Contact Us
+              </button>
 
               <div className="grid grid-cols-3 gap-2">
                 <button
@@ -546,6 +563,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <ArrowLeft className="w-4 h-4" />
                 Back to Profile
               </button>
+            </div>
+          </div>
+        )}
+
+        {whatsappLaunching && (
+          <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-6">
+            <div className="w-full max-w-[310px] rounded-xl bg-white px-5 py-4.5 flex items-center gap-4 shadow-2xl">
+              <span
+                className="w-8 h-8 rounded-full border-[3px] border-emerald-500/20 border-t-[#22C55E] animate-spin shrink-0"
+                aria-hidden="true"
+              />
+              <span className="text-sm font-medium text-slate-800">
+                Please wait a moment...
+              </span>
             </div>
           </div>
         )}

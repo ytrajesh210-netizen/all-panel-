@@ -1595,8 +1595,8 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
             </div>
             <h3 className="mt-4 text-lg font-bold text-white">Access Required</h3>
             <p className="mt-2 text-xs text-slate-300 leading-relaxed">
-              Copy your <span className="font-semibold text-white">@username</span> from Profile and
-              ask Admin to grant access for{' '}
+              Copy your <span className="font-semibold text-white">@username</span> from Profile and{' '}
+              <span className="font-semibold text-white">click Top-Up</span> to get access for{' '}
               <span className="font-semibold text-white">{accessRequiredSite.name}</span>. Once
               granted, enter the 6-digit passcode to open.
             </p>
