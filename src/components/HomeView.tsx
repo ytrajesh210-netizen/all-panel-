@@ -2,12 +2,15 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   BadgeCheck,
   Bookmark,
+  Check,
   Heart,
   ImagePlus,
   Loader2,
   Plus,
+  RefreshCw,
   Search,
   Send,
+  Share2,
   Trash2,
   UserCheck,
   UserPlus,
@@ -23,9 +26,77 @@ import {
 } from '../types';
 import {
   compressImageFileToDataUrl,
+  compressImageUrlToDataUrl,
   isPermissionDeniedError,
 } from '../services/communityFirestore';
 import { normalizeAccessUsername } from '../utils/storage';
+import feedFootballImg from '../assets/images/feed_football_shot_1797240463620.jpg';
+import feedChartImg from '../assets/images/feed_trading_chart_1797240463551.jpg';
+import presetSneakerImg from '../assets/images/preset_sneaker_track_1797242418341.jpg';
+import presetWorkspaceImg from '../assets/images/preset_dark_workspace_1797242419205.jpg';
+import presetSkylineImg from '../assets/images/preset_city_skyline_1797242419107.jpg';
+
+const PRESET_FEED_PHOTOS: Array<{ id: string; src: string; label: string }> = [
+  { id: 'sneaker', src: presetSneakerImg, label: 'Track runner' },
+  { id: 'workspace', src: presetWorkspaceImg, label: 'Studio desk' },
+  { id: 'skyline', src: presetSkylineImg, label: 'Night skyline' },
+];
+
+const SHOWCASE_REACTIONS_KEY = 'mexi_showcase_reactions_v1';
+
+interface ShowcasePost extends CommunityPost {
+  isOfficialShowcase?: boolean;
+  displayDateLabel?: string;
+}
+
+const OFFICIAL_SHOWCASE_POSTS: ShowcasePost[] = [
+  {
+    id: 'official_dk_football',
+    authorUid: 'dk_official_showcase',
+    authorUsername: 'dk_official',
+    authorName: 'DK Official',
+    authorAvatarColor: '#5458F7',
+    text: 'Matchday highlights under stadium lights. Share your photos and updates with the community.',
+    imageDataUrl: feedFootballImg,
+    createdAt: Date.now() - 3 * 60 * 60 * 1000,
+    isOfficialShowcase: true,
+    displayDateLabel: 'DK Official',
+  },
+  {
+    id: 'official_dk_chart',
+    authorUid: 'dk_official_showcase',
+    authorUsername: 'dk_official',
+    authorName: 'DK Official',
+    authorAvatarColor: '#059669',
+    text: 'Clean chart setups & daily visual drops. Tap + Post anytime to upload a photo.',
+    imageDataUrl: feedChartImg,
+    createdAt: Date.now() - 8 * 60 * 60 * 1000,
+    isOfficialShowcase: true,
+    displayDateLabel: 'DK Official',
+  },
+];
+
+function loadLocalShowcaseReactions(): { likes: string[]; saves: string[] } {
+  try {
+    const raw = localStorage.getItem(SHOWCASE_REACTIONS_KEY);
+    if (!raw) return { likes: [], saves: [] };
+    const parsed = JSON.parse(raw) as { likes?: unknown; saves?: unknown };
+    return {
+      likes: Array.isArray(parsed.likes) ? parsed.likes.filter((v): v is string => typeof v === 'string') : [],
+      saves: Array.isArray(parsed.saves) ? parsed.saves.filter((v): v is string => typeof v === 'string') : [],
+    };
+  } catch {
+    return { likes: [], saves: [] };
+  }
+}
+
+function saveLocalShowcaseReactions(next: { likes: string[]; saves: string[] }): void {
+  try {
+    localStorage.setItem(SHOWCASE_REACTIONS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 interface HomeViewProps {
   currentUid: string;
@@ -91,8 +162,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [composerOpen, setComposerOpen] = useState(false);
   const [postText, setPostText] = useState('');
   const [postImage, setPostImage] = useState<string | undefined>(undefined);
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
   const [imageProcessing, setImageProcessing] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [previewImage, setPreviewImage] = useState<{ src: string; alt: string } | null>(null);
+  const [sharedPostId, setSharedPostId] = useState<string | null>(null);
+  const [showcaseReactions, setShowcaseReactions] = useState(() => loadLocalShowcaseReactions());
   const [busyFollowUid, setBusyFollowUid] = useState<string | null>(null);
   const [busyPostId, setBusyPostId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -182,7 +258,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     return map;
   }, [saves]);
 
-  const visiblePosts = useMemo(() => {
+  const visiblePosts: ShowcasePost[] = useMemo(() => {
     if (feedTab === 'following') {
       return posts.filter(
         (p) =>
@@ -190,8 +266,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
           isFollowingMember(p.authorUid, p.authorUsername)
       );
     }
-    return posts;
+    return [...posts, ...OFFICIAL_SHOWCASE_POSTS];
   }, [posts, feedTab, currentUid, followingUidSet, followingUsernameSet]);
+
+  const totalFeedCount = posts.length + OFFICIAL_SHOWCASE_POSTS.length;
 
   const allMembers = useMemo(() => {
     const byUsername = new Map<string, CommunityUser>();
@@ -277,12 +355,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
     setErrorMsg(null);
     try {
       const compressed = await compressImageFileToDataUrl(file);
+      setSelectedPresetId(null);
       setPostImage(compressed);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not attach image.');
     } finally {
       setImageProcessing(false);
       e.target.value = '';
+    }
+  };
+
+  const handleSelectPresetPhoto = async (preset: { id: string; src: string }) => {
+    setImageProcessing(true);
+    setErrorMsg(null);
+    try {
+      const compressed = await compressImageUrlToDataUrl(preset.src);
+      setSelectedPresetId(preset.id);
+      setPostImage(compressed);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not prepare photo.');
+    } finally {
+      setImageProcessing(false);
     }
   };
 
@@ -295,6 +388,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       await onPublishPost({ text: postText, imageDataUrl: postImage });
       setPostText('');
       setPostImage(undefined);
+      setSelectedPresetId(null);
       setComposerOpen(false);
       setFeedTab('all');
     } catch (err) {
@@ -367,30 +461,78 @@ export const HomeView: React.FC<HomeViewProps> = ({
     }
   };
 
+  const handleRefreshFeed = () => {
+    setRefreshing(true);
+    window.setTimeout(() => setRefreshing(false), 600);
+  };
+
+  const handleToggleShowcaseReaction = (kind: 'likes' | 'saves', postId: string) => {
+    setShowcaseReactions((prev) => {
+      const exists = prev[kind].includes(postId);
+      const next = {
+        ...prev,
+        [kind]: exists ? prev[kind].filter((id) => id !== postId) : [...prev[kind], postId],
+      };
+      saveLocalShowcaseReactions(next);
+      return next;
+    });
+  };
+
+  const handleSharePost = async (post: ShowcasePost) => {
+    const shareText = `${post.authorName} (@${post.authorUsername}): ${post.text || 'Photo update on DK Official Feed'}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: `${post.authorName} — DK Official Feed`,
+          text: shareText,
+        });
+      } else if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareText);
+      }
+      setSharedPostId(post.id);
+      window.setTimeout(() => {
+        setSharedPostId((prev) => (prev === post.id ? null : prev));
+      }, 1500);
+    } catch {
+      // ignore cancelled native share sheet
+    }
+  };
+
   return (
     <div className="flex flex-col h-full bg-[#F6F7FB] dark:bg-[#0A0C10]">
-      {/* Header */}
-      <div className="px-4 pt-4 pb-2.5 flex items-center justify-between gap-3 shrink-0">
-        <div>
-          <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
-            Community Feed
+      {/* Header matching video layout: Title + Subtitle on left, Refresh + + Post on right */}
+      <div className="px-4 pt-4 pb-2.5 flex items-center justify-between gap-2.5 shrink-0">
+        <div className="min-w-0">
+          <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white truncate">
+            DK Official Feed
           </h2>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Share photos, updates & connect with members
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+            Photos &amp; live community updates
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setErrorMsg(null);
-            setComposerOpen(true);
-          }}
-          className="min-h-[44px] px-3.5 rounded-xl bg-[#5458F7] hover:bg-[#494DE8] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" />
-          New Post
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleRefreshFeed}
+            aria-label="Refresh Feed"
+            className="w-11 h-11 rounded-full bg-white dark:bg-[#111622] border border-slate-200/80 dark:border-[#1E2638] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin text-[#5458F7]' : ''}`} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setErrorMsg(null);
+              setComposerOpen(true);
+            }}
+            className="min-h-[44px] px-4 rounded-xl bg-[#5458F7] hover:bg-[#494DE8] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            Post
+          </button>
+        </div>
       </div>
 
       {/* Filter Tabs */}
@@ -398,7 +540,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-[#111622] border border-slate-200/70 dark:border-[#1E2638]">
           {(
             [
-              { id: 'all', label: `Feed (${posts.length})` },
+              { id: 'all', label: `Feed (${totalFeedCount})` },
               { id: 'following', label: 'Following' },
               { id: 'people', label: `People (${allMembers.length})` },
             ] as Array<{ id: FeedFilterTab; label: string }>
@@ -602,15 +744,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
         ) : (
           <div className="space-y-3">
             {visiblePosts.map((post) => {
-              const isMine = post.authorUid === currentUid;
-              const canDelete = isMine || isOwner;
-              const isFollowingAuthor = isFollowingMember(post.authorUid, post.authorUsername);
-              const followsMe = isFollowerMember(post.authorUid, post.authorUsername);
+              const isShowcase = Boolean(post.isOfficialShowcase);
+              const isMine = !isShowcase && post.authorUid === currentUid;
+              const canDelete = !isShowcase && (isMine || isOwner);
+              const isFollowingAuthor = !isShowcase && isFollowingMember(post.authorUid, post.authorUsername);
+              const followsMe = !isShowcase && isFollowerMember(post.authorUid, post.authorUsername);
               const isFriend = isFollowingAuthor && followsMe;
-              const liked = likedPostIds.has(post.id);
-              const saved = savedPostIds.has(post.id);
-              const likeCount = likeCountMap[post.id] || 0;
-              const saveCount = saveCountMap[post.id] || 0;
+              const liked = isShowcase
+                ? showcaseReactions.likes.includes(post.id)
+                : likedPostIds.has(post.id);
+              const saved = isShowcase
+                ? showcaseReactions.saves.includes(post.id)
+                : savedPostIds.has(post.id);
+              const likeCount = isShowcase ? (liked ? 1 : 0) : likeCountMap[post.id] || 0;
+              const saveCount = isShowcase ? (saved ? 1 : 0) : saveCountMap[post.id] || 0;
+              const sharedNow = sharedPostId === post.id;
 
               return (
                 <article
@@ -634,13 +782,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           <BadgeCheck className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          @{post.authorUsername} · {formatRelativeTime(post.createdAt)}
+                          @{post.authorUsername} · {post.displayDateLabel || formatRelativeTime(post.createdAt)}
                         </div>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
-                      {!isMine && (
+                      {!isMine && !isShowcase && (
                         <button
                           type="button"
                           disabled={busyFollowUid === post.authorUid}
@@ -688,48 +836,85 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     </p>
                   )}
 
-                  {/* Post Image */}
+                  {/* Post Photo (tap to view larger) */}
                   {post.imageDataUrl && (
-                    <div className="rounded-xl overflow-hidden bg-slate-100 dark:bg-[#0A0C10] border border-slate-200/70 dark:border-[#1E2638]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewImage({
+                          src: post.imageDataUrl!,
+                          alt: `Post by ${post.authorName}`,
+                        })
+                      }
+                      className="w-full rounded-xl overflow-hidden bg-slate-100 dark:bg-[#0A0C10] border border-slate-200/70 dark:border-[#1E2638] block cursor-pointer"
+                    >
                       <img
                         src={post.imageDataUrl}
                         alt={`Post by ${post.authorName}`}
                         referrerPolicy="no-referrer"
                         className="w-full max-h-[340px] object-cover block"
                       />
-                    </div>
+                    </button>
                   )}
 
-                  {/* Like & Save Bar */}
+                  {/* Like, Save & Share Footer */}
                   <div className="pt-1 border-t border-slate-100 dark:border-[#1B2335] flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      disabled={busyPostId === post.id}
-                      onClick={() => handleLikeAction(post.id)}
-                      className={`min-h-[40px] px-3 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                        liked
-                          ? 'bg-rose-500/15 text-rose-400'
-                          : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#171E2E]'
-                      }`}
-                    >
-                      <Heart className={`w-4 h-4 ${liked ? 'fill-current' : ''}`} />
-                      <span className="tabular-nums">{likeCount}</span>
-                      <span>{liked ? 'Liked' : 'Like'}</span>
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={busyPostId === post.id}
+                        onClick={() =>
+                          isShowcase
+                            ? handleToggleShowcaseReaction('likes', post.id)
+                            : handleLikeAction(post.id)
+                        }
+                        className={`min-h-[40px] px-3 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                          liked
+                            ? 'bg-rose-500/15 text-rose-400'
+                            : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#171E2E]'
+                        }`}
+                      >
+                        <Heart className={`w-4 h-4 ${liked ? 'fill-current' : ''}`} />
+                        <span className="tabular-nums">{likeCount}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={busyPostId === post.id}
+                        onClick={() =>
+                          isShowcase
+                            ? handleToggleShowcaseReaction('saves', post.id)
+                            : handleSaveAction(post.id)
+                        }
+                        className={`min-h-[40px] px-3 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                          saved
+                            ? 'bg-cyan-500/15 text-[#06B6D4]'
+                            : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#171E2E]'
+                        }`}
+                      >
+                        <Bookmark className={`w-4 h-4 ${saved ? 'fill-current' : ''}`} />
+                        <span className="tabular-nums">{saveCount}</span>
+                      </button>
+                    </div>
 
                     <button
                       type="button"
-                      disabled={busyPostId === post.id}
-                      onClick={() => handleSaveAction(post.id)}
+                      onClick={() => handleSharePost(post)}
+                      aria-label="Share Post"
                       className={`min-h-[40px] px-3 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                        saved
-                          ? 'bg-cyan-500/15 text-[#06B6D4]'
+                        sharedNow
+                          ? 'bg-emerald-500/15 text-emerald-400'
                           : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#171E2E]'
                       }`}
                     >
-                      <Bookmark className={`w-4 h-4 ${saved ? 'fill-current' : ''}`} />
-                      <span className="tabular-nums">{saveCount}</span>
-                      <span>{saved ? 'Saved' : 'Save'}</span>
+                      {sharedNow ? (
+                        <>
+                          <Check className="w-4 h-4" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <Share2 className="w-4 h-4" />
+                      )}
                     </button>
                   </div>
                 </article>
@@ -739,7 +924,30 @@ export const HomeView: React.FC<HomeViewProps> = ({
         )}
       </div>
 
-      {/* Create Post Modal */}
+      {/* Fullscreen Photo Preview Lightbox */}
+      {previewImage && (
+        <div
+          className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4"
+          onClick={() => setPreviewImage(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setPreviewImage(null)}
+            aria-label="Close Photo Preview"
+            className="absolute top-4 right-4 w-11 h-11 rounded-full bg-white/15 text-white flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={previewImage.src}
+            alt={previewImage.alt}
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-[85vh] rounded-2xl object-contain"
+          />
+        </div>
+      )}
+
+      {/* Create Post Modal matching video sheet */}
       {composerOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
@@ -750,14 +958,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
         >
           <div className="w-full max-w-md max-h-[92%] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#111622] border border-slate-200 dark:border-[#1E2638] p-5 shadow-2xl space-y-4">
             <div className="flex items-center justify-between gap-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  Publish to Feed
-                </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Appears on Home Feed & your Profile Posts
-                </p>
-              </div>
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                Publish Post
+              </h3>
               <button
                 type="button"
                 onClick={() => setComposerOpen(false)}
@@ -768,13 +971,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handlePublish} className="space-y-3.5">
+            <form onSubmit={handlePublish} className="space-y-4">
               <textarea
                 rows={4}
                 maxLength={500}
                 value={postText}
                 onChange={(e) => setPostText(e.target.value)}
-                placeholder="Write a status, update, or photo caption..."
+                placeholder="Share your updates, photos, or highlights..."
                 className="w-full px-3.5 py-3 rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#242B3D] text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
               />
 
@@ -786,42 +989,95 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 className="hidden"
               />
 
-              {postImage ? (
-                <div className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-[#242B3D]">
-                  <img
-                    src={postImage}
-                    alt="Selected preview"
-                    className="w-full max-h-[220px] object-cover block"
-                  />
+              {/* Photo Attachment (Images Only) row matching video */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                    Photo Attachment (Images Only)
+                  </span>
                   <button
                     type="button"
-                    onClick={() => setPostImage(undefined)}
-                    aria-label="Remove Photo"
-                    className="absolute top-2 right-2 w-9 h-9 rounded-full bg-black/70 text-white flex items-center justify-center cursor-pointer"
+                    disabled={imageProcessing}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="min-h-[36px] px-3 rounded-xl bg-indigo-500/15 border border-indigo-400/40 hover:bg-indigo-500/25 text-xs font-semibold text-[#5458F7] dark:text-[#7C82FF] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
                   >
-                    <X className="w-4 h-4" />
+                    {imageProcessing ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        Loading...
+                      </>
+                    ) : (
+                      <>
+                        <ImagePlus className="w-3.5 h-3.5" />
+                        Choose Photo
+                      </>
+                    )}
                   </button>
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled={imageProcessing}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="w-full min-h-[48px] rounded-2xl border border-dashed border-slate-300 dark:border-[#2A344B] bg-slate-50 dark:bg-[#0A0C10] hover:border-indigo-500 text-xs font-semibold text-slate-600 dark:text-slate-300 inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                >
-                  {imageProcessing ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      Preparing photo...
-                    </>
-                  ) : (
-                    <>
-                      <ImagePlus className="w-4 h-4 text-indigo-400" />
-                      Add Photo (Optional)
-                    </>
-                  )}
-                </button>
-              )}
+
+                <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+                  {PRESET_FEED_PHOTOS.map((preset) => {
+                    const selected = selectedPresetId === preset.id && Boolean(postImage);
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        disabled={imageProcessing}
+                        onClick={() => void handleSelectPresetPhoto(preset)}
+                        aria-label={`Select ${preset.label}`}
+                        className={`w-14 h-14 rounded-xl overflow-hidden shrink-0 border-2 transition-all cursor-pointer ${
+                          selected
+                            ? 'border-[#38BDF8] ring-2 ring-[#38BDF8]/30 scale-[1.02]'
+                            : 'border-slate-200 dark:border-[#242B3D] opacity-85 hover:opacity-100'
+                        }`}
+                      >
+                        <img
+                          src={preset.src}
+                          alt={preset.label}
+                          className="w-full h-full object-cover block"
+                        />
+                      </button>
+                    );
+                  })}
+
+                  <button
+                    type="button"
+                    disabled={imageProcessing}
+                    onClick={() => {
+                      setSelectedPresetId(null);
+                      setPostImage(undefined);
+                    }}
+                    aria-label="No Photo"
+                    title="No Photo"
+                    className={`w-14 h-14 rounded-xl shrink-0 border-2 bg-slate-100 dark:bg-[#0A0C10] transition-all cursor-pointer ${
+                      !postImage
+                        ? 'border-[#38BDF8] ring-2 ring-[#38BDF8]/30'
+                        : 'border-slate-200 dark:border-[#242B3D] opacity-80 hover:opacity-100'
+                    }`}
+                  />
+                </div>
+
+                {postImage && !selectedPresetId && (
+                  <div className="relative rounded-2xl overflow-hidden border border-[#38BDF8]/50">
+                    <img
+                      src={postImage}
+                      alt="Selected preview"
+                      className="w-full max-h-[180px] object-cover block"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPostImage(undefined);
+                        setSelectedPresetId(null);
+                      }}
+                      aria-label="Remove Photo"
+                      className="absolute top-2 right-2 w-9 h-9 rounded-full bg-black/70 text-white flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+              </div>
 
               {errorMsg && (
                 <div className="rounded-xl bg-red-500/10 border border-red-500/30 px-3 py-2 text-xs text-red-400">
@@ -832,7 +1088,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <button
                 type="submit"
                 disabled={publishing || imageProcessing || (!postText.trim() && !postImage)}
-                className="w-full min-h-[48px] rounded-xl bg-[#5458F7] hover:bg-[#494DE8] disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="w-full min-h-[48px] rounded-xl bg-gradient-to-r from-[#4F6AF5] to-[#7C5DFA] hover:opacity-95 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-opacity cursor-pointer"
               >
                 {publishing ? (
                   <>
@@ -842,7 +1098,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 ) : (
                   <>
                     <Send className="w-4 h-4" />
-                    Publish Post
+                    Publish to Feed
                   </>
                 )}
               </button>

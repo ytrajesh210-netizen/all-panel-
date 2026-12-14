@@ -21,6 +21,7 @@ export interface HubVisibilitySettings {
   hidePaidApps: boolean;
   paidPasscodeHash?: string;
   pinnedAppIds?: string[];
+  supportWhatsappNumber?: string;
 }
 
 export type AccessDurationUnit = 'minutes' | 'days' | 'months' | 'lifetime';
@@ -112,6 +113,30 @@ export interface CommunityReaction {
   postId: string;
   uid: string;
   createdAt: number;
+}
+
+export interface MexiLiveAppContext {
+  appName: string;
+  tabs: string[];
+  currentUsername: string;
+  currentDisplayName: string;
+  isOwner: boolean;
+  freeApps: string[];
+  paidApps: string[];
+  hideAllApps: boolean;
+  hideFreeApps: boolean;
+  hidePaidApps: boolean;
+  userAccessActive: boolean;
+  userAccessLabel: string;
+  grantedAppNames: string[];
+  communityPostsCount: number;
+  communityMembersCount: number;
+  followersCount: number;
+  followingCount: number;
+  friendsCount: number;
+  chessWins: number;
+  walletPoints: number;
+  supportWhatsappNumber?: string;
 }
 
 declare global {

@@ -27,6 +27,7 @@ import {
   DEFAULT_HUB_VISIBILITY,
   normalizeAccessUsername,
   normalizeWebsiteUrl,
+  normalizeWhatsappDigits,
 } from '../utils/storage';
 
 const COLLECTION_PATH = 'hub_apps';
@@ -48,7 +49,9 @@ function encodeVisibilityUrl(settings: HubVisibilitySettings): string {
     ? settings.pinnedAppIds.filter(Boolean).join(',')
     : '';
   const pinnedParam = pinnedList ? `&pinned=${encodeURIComponent(pinnedList)}` : '';
-  return `https://visibility.mexi.local/?hideAll=${hideAll}&hideFree=${hideFree}&hidePaid=${hidePaid}${pinHash ? `&pinHash=${pinHash}` : ''}${pinnedParam}`;
+  const waDigits = normalizeWhatsappDigits(settings.supportWhatsappNumber);
+  const waParam = waDigits ? `&wa=${encodeURIComponent(waDigits)}` : '';
+  return `https://visibility.mexi.local/?hideAll=${hideAll}&hideFree=${hideFree}&hidePaid=${hidePaid}${pinHash ? `&pinHash=${pinHash}` : ''}${pinnedParam}${waParam}`;
 }
 
 function decodeVisibilityUrl(rawUrl: string): HubVisibilitySettings {
@@ -67,6 +70,7 @@ function decodeVisibilityUrl(rawUrl: string): HubVisibilitySettings {
       hidePaidApps: parsed.searchParams.get('hidePaid') === '1',
       paidPasscodeHash: parsed.searchParams.get('pinHash') || '',
       pinnedAppIds,
+      supportWhatsappNumber: normalizeWhatsappDigits(parsed.searchParams.get('wa') || ''),
     };
   } catch {
     return { ...DEFAULT_HUB_VISIBILITY };

@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -206,7 +206,54 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
+  const readLiveWorkspaceSummary = (): string => {
+    const parts: string[] = [];
+    try {
+      const metaRaw = fs.readFileSync(path.join(ROOT_DIR, 'metadata.json'), 'utf8');
+      const meta = JSON.parse(metaRaw) as { name?: string; description?: string };
+      if (meta.name || meta.description) {
+        parts.push(`App Metadata: ${meta.name || 'Mexi'} — ${meta.description || ''}`);
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      const appsRaw = fs.readFileSync(path.join(ROOT_DIR, 'hub-apps.json'), 'utf8');
+      const appsData = JSON.parse(appsRaw) as {
+        apps?: Array<{ name?: string; tier?: string }>;
+      };
+      if (Array.isArray(appsData.apps) && appsData.apps.length > 0) {
+        const list = appsData.apps
+          .map((a) => `${a.name || 'App'} (${a.tier || 'free'})`)
+          .join(', ');
+        parts.push(`Bundled Hub Catalog: ${list}`);
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      const appSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'App.tsx'), 'utf8');
+      const tabMatches = [...appSrc.matchAll(/label:\s*'([^']+)'/g)].map((m) => m[1]);
+      if (tabMatches.length > 0) {
+        parts.push(`Active App Tabs: ${tabMatches.join(', ')}`);
+      }
+    } catch {
+      // ignore
+    }
+    return parts.join('\n');
+  };
+
+  app.options('/api/chat', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.sendStatus(204);
+  });
+
   app.post('/api/chat', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       res.status(500).json({
@@ -217,6 +264,10 @@ async function startServer() {
 
     const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
     const history = Array.isArray(req.body?.history) ? (req.body.history as ChatHistoryItem[]) : [];
+    const clientCtx =
+      req.body?.appContext && typeof req.body.appContext === 'object'
+        ? JSON.stringify(req.body.appContext)
+        : '';
 
     if (!message) {
       res.status(400).json({ error: 'Message cannot be empty.' });
@@ -236,6 +287,7 @@ async function startServer() {
       const contents = [
         ...history
           .filter((item) => item && typeof item.text === 'string' && (item.role === 'user' || item.role === 'model'))
+          .slice(-20)
           .map((item) => ({
             role: item.role,
             parts: [{ text: item.text }],
@@ -246,24 +298,74 @@ async function startServer() {
         },
       ];
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents,
-        config: {
-          systemInstruction:
-            'You are Mexi Assistant, a concise, helpful mobile AI companion running inside an Android Material 3 app. Keep answers clear, accurate, and easy to scan.',
-        },
-      });
+      const workspaceSummary = readLiveWorkspaceSummary();
+      const systemInstruction = [
+        'You are Mexi Official Support AI, a concise, helpful assistant inside the Mexi app.',
+        'Always reply in clear, concise English in 2-5 crisp lines.',
+        'Always rely on the Live App Context below for current apps, tabs, access status, feed stats, Chess wins, and features—it updates automatically whenever anything in the app changes.',
+        workspaceSummary ? `\n${workspaceSummary}` : '',
+        clientCtx ? `\nLive User & App State JSON: ${clientCtx}` : '',
+      ].join('\n');
 
-      const text = response.text?.trim();
-      if (!text) {
-        res.status(502).json({ error: 'Gemini returned an empty response. Please try again.' });
+      const modelConfigs: Array<{ model: string; thinkingLevel: ThinkingLevel }> = [
+        { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
+        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
+      ];
+      let responseText: string | undefined;
+      let lastError: unknown = null;
+
+      for (const { model, thinkingLevel } of modelConfigs) {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const response = await ai.models.generateContent({
+              model,
+              contents,
+              config: {
+                systemInstruction,
+                thinkingConfig: { thinkingLevel },
+              },
+            });
+            const candidate = response.text?.trim();
+            if (candidate) {
+              responseText = candidate;
+              break;
+            }
+          } catch (err: unknown) {
+            lastError = err;
+            const errStr = err instanceof Error ? err.message.toLowerCase() : '';
+            const isTransient =
+              errStr.includes('503') ||
+              errStr.includes('unavailable') ||
+              errStr.includes('high demand') ||
+              errStr.includes('429');
+            if (!isTransient) {
+              throw err;
+            }
+            if (attempt === 0) {
+              await new Promise((resolve) => setTimeout(resolve, 300));
+            }
+          }
+        }
+        if (responseText) break;
+      }
+
+      if (!responseText) {
+        if (lastError) throw lastError;
+        res.status(502).json({ error: 'AI returned an empty response. Please try again.' });
         return;
       }
 
-      res.json({ text });
+      res.json({ text: responseText });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Unexpected error calling Gemini API.';
+      let msg = err instanceof Error ? err.message : 'Unexpected error calling AI service.';
+      try {
+        const parsed = JSON.parse(msg) as { error?: { message?: string } };
+        if (parsed?.error?.message) {
+          msg = parsed.error.message;
+        }
+      } catch {
+        // use raw message string
+      }
       res.status(502).json({ error: msg });
     }
   });

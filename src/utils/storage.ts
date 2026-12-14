@@ -59,7 +59,18 @@ export const DEFAULT_HUB_VISIBILITY: HubVisibilitySettings = {
   hidePaidApps: false,
   paidPasscodeHash: '',
   pinnedAppIds: [],
+  supportWhatsappNumber: '',
 };
+
+export function normalizeWhatsappDigits(raw?: string): string {
+  return (raw || '').replace(/[^\d]/g, '').replace(/^00+/, '').slice(0, 18);
+}
+
+export function buildWhatsappUrl(raw?: string): string | null {
+  const digits = normalizeWhatsappDigits(raw);
+  if (digits.length < 7) return null;
+  return `https://wa.me/${digits}`;
+}
 
 export const DEFAULT_PROFILE: UserProfile = {
   name: 'Alex Rivera',
@@ -556,6 +567,9 @@ export function loadHubVisibility(): HubVisibilitySettings {
       pinnedAppIds: Array.isArray(parsed.pinnedAppIds)
         ? parsed.pinnedAppIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
         : [],
+      supportWhatsappNumber: normalizeWhatsappDigits(
+        typeof parsed.supportWhatsappNumber === 'string' ? parsed.supportWhatsappNumber : ''
+      ),
     };
   } catch {
     return { ...DEFAULT_HUB_VISIBILITY };

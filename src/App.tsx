@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { Code2, Grid2x2, Home, LayoutGrid, MessageSquareMore, UserRound, X } from 'lucide-react';
+import { Code2, Gamepad2, Home, LayoutGrid, MessageSquareMore, UserRound, X } from 'lucide-react';
 import { AppHubView } from './components/AppHubView';
 import { AiChatView } from './components/AiChatView';
 import { AuthGateView } from './components/AuthGateView';
@@ -37,19 +37,21 @@ import {
   CommunityUser,
   DeviceLockClaim,
   HubVisibilitySettings,
+  MexiLiveAppContext,
   SavedWebsite,
   TabKey,
   UserAccessGrant,
   UserProfile,
 } from './types';
+import { loadChessWins } from './utils/chessEngine';
 import {
+  formatRemainingAccessLabel,
   getMexiDeviceId,
   isAppPinRevoked,
   isLifetimeGrant,
   loadAuthHint,
   loadCloudHubSnapshotCache,
   loadCommunitySnapshotCache,
-  loadHighScore,
   loadHubVisibility,
   loadProfile,
   loadUnlockedPaidApps,
@@ -61,7 +63,6 @@ import {
   saveAuthHint,
   saveCloudHubSnapshotCache,
   saveCommunitySnapshotCache,
-  saveHighScore,
   saveHubVisibility,
   saveProfile,
   saveWebsites,
@@ -76,7 +77,7 @@ const TABS: Array<{
   Icon: React.ComponentType<{ className?: string }>;
 }> = [
   { key: 'home', label: 'Home', Icon: Home },
-  { key: 'mini_game', label: 'Game', Icon: Grid2x2 },
+  { key: 'mini_game', label: 'Game', Icon: Gamepad2 },
   { key: 'ai_chat', label: 'Chat', Icon: MessageSquareMore },
   { key: 'app_hub', label: 'Apps', Icon: LayoutGrid },
   { key: 'profile', label: 'Profile', Icon: UserRound },
@@ -101,7 +102,6 @@ export default function App() {
   const [hasCloudSnapshot, setHasCloudSnapshot] = useState(
     () => initialCloudCache.apps.length > 0
   );
-  const [highScore, setHighScore] = useState<number>(() => loadHighScore());
   const [profile, setProfile] = useState<UserProfile>(() => loadProfile());
   const [mobileCodeOpen, setMobileCodeOpen] = useState(false);
   const [authHint, setAuthHint] = useState<StoredAuthHint | null>(() => loadAuthHint());
@@ -541,6 +541,99 @@ export default function App() {
     });
   }, [websites, hubVisibility]);
 
+  const liveAiContext: MexiLiveAppContext = useMemo(() => {
+    const myFollowerSet = new Set<string>();
+    const myFollowingSet = new Set<string>();
+    for (const f of communityFollows) {
+      const targetMatch =
+        f.targetUid === effectiveUser?.uid ||
+        (currentUsername && normalizeAccessUsername(f.targetUsername) === currentUsername);
+      const followerMatch =
+        f.followerUid === effectiveUser?.uid ||
+        (currentUsername && normalizeAccessUsername(f.followerUsername) === currentUsername);
+      if (targetMatch) {
+        myFollowerSet.add(normalizeAccessUsername(f.followerUsername) || f.followerUid);
+      }
+      if (followerMatch) {
+        myFollowingSet.add(normalizeAccessUsername(f.targetUsername) || f.targetUid);
+      }
+    }
+    let friendsCount = 0;
+    myFollowingSet.forEach((key) => {
+      if (myFollowerSet.has(key)) friendsCount += 1;
+    });
+
+    const memberSet = new Set<string>();
+    communityUsers.forEach((u) => {
+      const uname = normalizeAccessUsername(u.username) || u.uid;
+      if (uname) memberSet.add(uname);
+    });
+    Object.values(userAccessGrants).forEach((g) => {
+      const uname = normalizeAccessUsername(g.username);
+      if (uname) memberSet.add(uname);
+    });
+    if (currentUsername) memberSet.add(currentUsername);
+
+    const hasGrant = Boolean(currentUserAccess && currentUserAccess.appIds.length > 0);
+    const accessStatus = hasGrant && currentUserAccess
+      ? formatRemainingAccessLabel(currentUserAccess, nowMs)
+      : null;
+    const grantedAppNames = !hasGrant || !currentUserAccess
+      ? []
+      : currentUserAccess.appIds.includes('all')
+        ? ['All Paid Apps']
+        : websites
+            .filter((w) => currentUserAccess.appIds.includes(w.id))
+            .map((w) => w.name);
+
+    return {
+      appName: 'Mexi',
+      tabs: TABS.map((t) => t.label),
+      currentUsername: currentUsername || 'mexi_user',
+      currentDisplayName,
+      isOwner,
+      freeApps: visibleWebsites.filter((w) => w.tier === 'free').map((w) => w.name),
+      paidApps: visibleWebsites.filter((w) => w.tier === 'paid').map((w) => w.name),
+      hideAllApps: hubVisibility.hideAllApps,
+      hideFreeApps: hubVisibility.hideFreeApps,
+      hidePaidApps: hubVisibility.hidePaidApps,
+      userAccessActive: isOwner || Boolean(accessStatus?.active),
+      userAccessLabel: isOwner
+        ? 'Owner Full Access'
+        : accessStatus
+          ? accessStatus.active
+            ? `Active · ${accessStatus.text}`
+            : `Expired · ${accessStatus.text}`
+          : 'Free User (No paid passcodes active)',
+      grantedAppNames,
+      communityPostsCount: communityPosts.length,
+      communityMembersCount: memberSet.size,
+      followersCount: myFollowerSet.size,
+      followingCount: myFollowingSet.size,
+      friendsCount,
+      chessWins: loadChessWins(),
+      walletPoints: 0,
+      supportWhatsappNumber: hubVisibility.supportWhatsappNumber || '',
+    };
+  }, [
+    communityFollows,
+    communityPosts.length,
+    communityUsers,
+    currentDisplayName,
+    currentUserAccess,
+    currentUsername,
+    effectiveUser?.uid,
+    hubVisibility.hideAllApps,
+    hubVisibility.hideFreeApps,
+    hubVisibility.hidePaidApps,
+    hubVisibility.supportWhatsappNumber,
+    isOwner,
+    nowMs,
+    userAccessGrants,
+    visibleWebsites,
+    websites,
+  ]);
+
   useEffect(() => {
     const applyTheme = () => {
       const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -610,13 +703,6 @@ export default function App() {
     const updated = [...missing, ...localWebsites];
     setLocalWebsites(updated);
     saveWebsites(updated);
-  };
-
-  const handleScoreChange = (score: number) => {
-    if (score > highScore) {
-      setHighScore(score);
-      saveHighScore(score);
-    }
   };
 
   const handleUpdateProfile = (next: UserProfile) => {
@@ -834,14 +920,12 @@ export default function App() {
                   onRestoreStarters={handleRestoreStarters}
                 />
               )}
-              {activeTab === 'ai_chat' && <AiChatView />}
-              {activeTab === 'mini_game' && (
-                <MiniGameView highScore={highScore} onScoreChange={handleScoreChange} />
-              )}
+              {activeTab === 'ai_chat' && <AiChatView appContext={liveAiContext} />}
+              {activeTab === 'mini_game' && <MiniGameView />}
               {activeTab === 'profile' && (
                 <ProfileView
                   profile={profile}
-                  highScore={highScore}
+                  supportWhatsappNumber={hubVisibility.supportWhatsappNumber || ''}
                   currentUser={activeUser}
                   isOwner={isOwner}
                   userAccessGrant={currentUserAccess}

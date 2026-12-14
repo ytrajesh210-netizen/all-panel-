@@ -8,7 +8,9 @@ import {
   KeyRound,
   Lock,
   LockOpen,
+  MessageSquare,
   Pencil,
+  Phone,
   Pin,
   PinOff,
   RefreshCw,
@@ -47,6 +49,7 @@ import {
   isLifetimeGrant,
   loadOwnerUserPins,
   normalizeAccessUsername,
+  normalizeWhatsappDigits,
   saveOwnerUserPinHint,
 } from '../utils/storage';
 
@@ -101,7 +104,7 @@ service cloud.firestore {
   }
 }`;
 
-type AdminTab = 'add_user' | 'users' | 'apps' | 'visibility';
+type AdminTab = 'add_user' | 'users' | 'apps' | 'visibility' | 'whatsapp';
 
 interface AdminPanelModalProps {
   ownerEmail: string;
@@ -149,8 +152,16 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [savingAccessUser, setSavingAccessUser] = useState<string | null>(null);
   const [togglingPinId, setTogglingPinId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [whatsappInput, setWhatsappInput] = useState(
+    () => visibility.supportWhatsappNumber || ''
+  );
+  const [savingWhatsapp, setSavingWhatsapp] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    setWhatsappInput(visibility.supportWhatsappNumber || '');
+  }, [visibility.supportWhatsappNumber]);
 
   const triggerRowFlash = (keys: string[], mode: 'unlock' | 'lock') => {
     const setter = mode === 'unlock' ? setRecentlyUnlockedKeys : setRecentlyLockedKeys;
@@ -216,6 +227,58 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       }
     } finally {
       setSavingVisibilityKey(null);
+    }
+  };
+
+  const handleSaveWhatsappNumber = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const digits = normalizeWhatsappDigits(whatsappInput);
+    if (digits.length > 0 && digits.length < 7) {
+      setErrorMessage('Enter a valid WhatsApp number with country code (at least 7 digits).');
+      return;
+    }
+    setSavingWhatsapp(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      await onChangeVisibility({
+        ...visibility,
+        supportWhatsappNumber: digits,
+      });
+      setStatusMessage(
+        digits
+          ? `Saved Top-Up WhatsApp number (+${digits}) live for all users.`
+          : 'Cleared Top-Up WhatsApp number. Users will see that WhatsApp Top-Up is unavailable.'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.toLowerCase().includes('permission')) {
+        setErrorMessage(
+          'Firestore Rules blocked update. Publish the Firestore Rules in Firebase Console first.'
+        );
+      } else {
+        setErrorMessage('Unable to save WhatsApp number right now. Check connection and try again.');
+      }
+    } finally {
+      setSavingWhatsapp(false);
+    }
+  };
+
+  const handleClearWhatsappNumber = async () => {
+    setSavingWhatsapp(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      await onChangeVisibility({
+        ...visibility,
+        supportWhatsappNumber: '',
+      });
+      setWhatsappInput('');
+      setStatusMessage('Removed Top-Up WhatsApp number. Users will see a notice instead of any third-party WhatsApp.');
+    } catch {
+      setErrorMessage('Unable to remove WhatsApp number right now. Check connection and try again.');
+    } finally {
+      setSavingWhatsapp(false);
     }
   };
 
@@ -646,6 +709,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                 { id: 'users', label: `Users (${accessGrantsList.length})` },
                 { id: 'apps', label: `Apps (${cloudApps.length})` },
                 { id: 'visibility', label: 'Visibility' },
+                { id: 'whatsapp', label: 'WhatsApp' },
               ] as Array<{ id: AdminTab; label: string }>
             ).map((tab) => (
               <button
@@ -1561,6 +1625,124 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
               </div>
             </div>
           )}
+
+          {/* Top-Up WhatsApp Number Section */}
+          {adminTab === 'whatsapp' && (() => {
+            const savedDigits = normalizeWhatsappDigits(visibility.supportWhatsappNumber);
+            const draftDigits = normalizeWhatsappDigits(whatsappInput);
+            const previewUrl = draftDigits.length >= 7 ? `https://wa.me/${draftDigits}` : '';
+            return (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
+                    <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
+                    Top-Up WhatsApp Number
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                      savedDigits
+                        ? 'bg-emerald-500/15 text-emerald-400'
+                        : 'bg-amber-500/15 text-amber-400'
+                    }`}
+                  >
+                    {savedDigits ? 'Active' : 'Not Set'}
+                  </span>
+                </div>
+
+                <form
+                  onSubmit={handleSaveWhatsappNumber}
+                  className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-emerald-500/35 p-4 space-y-3"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                        WhatsApp Number (with country code)
+                      </label>
+                      <div className="flex items-center gap-1">
+                        {(['977', '91'] as const).map((code) => (
+                          <button
+                            key={code}
+                            type="button"
+                            onClick={() => {
+                              const clean = normalizeWhatsappDigits(whatsappInput);
+                              if (!clean.startsWith(code)) {
+                                setWhatsappInput(`+${code}${clean}`);
+                              }
+                            }}
+                            className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-[#1B202B] text-[10px] font-semibold text-slate-700 dark:text-slate-300 hover:bg-emerald-500/20 hover:text-emerald-400 cursor-pointer"
+                          >
+                            +{code}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="relative">
+                      <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="tel"
+                        inputMode="tel"
+                        value={whatsappInput}
+                        onChange={(e) => setWhatsappInput(e.target.value)}
+                        placeholder="e.g. +977 9800000000"
+                        className="w-full min-h-[42px] pl-9 pr-3 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
+                  </div>
+
+                  {previewUrl && (
+                    <div className="rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] px-3 py-2 space-y-0.5">
+                      <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                        Direct WhatsApp Route
+                      </div>
+                      <div className="text-xs font-medium text-emerald-500 break-all">
+                        {previewUrl}
+                      </div>
+                      {draftDigits.length === 10 && (
+                        <div className="text-[10.5px] text-amber-400">
+                          Tip: Tap +977 or +91 above to include your country code so WhatsApp opens directly.
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="submit"
+                      disabled={savingWhatsapp}
+                      className="flex-1 min-h-[42px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <Check className="w-4 h-4" />
+                      {savingWhatsapp ? 'Saving...' : 'Save Number'}
+                    </button>
+
+                    {savedDigits && (
+                      <button
+                        type="button"
+                        disabled={savingWhatsapp}
+                        onClick={handleClearWhatsappNumber}
+                        className="min-h-[42px] px-3.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 disabled:opacity-50 text-xs font-semibold text-red-400 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </form>
+
+                <div className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-3.5 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed space-y-1.5">
+                  <div className="font-semibold text-slate-900 dark:text-white">
+                    How Top-Up Routing Works
+                  </div>
+                  <p>
+                    • When a number is saved here, tapping <span className="font-semibold text-emerald-400">Top-Up → Chat on WhatsApp</span> sends users directly to your saved number.
+                  </p>
+                  <p>
+                    • When no number is saved, users are <span className="font-semibold text-amber-400">never</span> routed to any third party—they see a clear notice that WhatsApp Top-Up is not configured yet.
+                  </p>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </div>
     </div>

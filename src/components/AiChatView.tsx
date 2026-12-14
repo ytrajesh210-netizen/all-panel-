@@ -11,15 +11,16 @@ import {
   Send,
   X,
 } from 'lucide-react';
-import { ChatMessage } from '../types';
+import { ChatMessage, MexiLiveAppContext } from '../types';
+import { tryBuildInstantAppReply } from '../utils/mexiSupportKnowledge';
 
 const CHAT_STORAGE_KEY = 'mexi_support_chat_v1';
 
 const QUICK_PROMPTS = [
-  'How does Apps Hub work?',
-  'Help with Smart Converter',
-  'Give me a 2048 strategy tip',
-  'Account & cloud sync info',
+  'Which apps are in Apps Hub?',
+  'What is my access & passcode status?',
+  'How does DK Official Feed work?',
+  'Chess rules & my wins',
 ];
 
 function loadSavedMessages(): ChatMessage[] {
@@ -33,8 +34,12 @@ function loadSavedMessages(): ChatMessage[] {
   }
 }
 
-export const AiChatView: React.FC = () => {
-  const [activeThread, setActiveThread] = useState<'hub' | 'support'>('hub');
+interface AiChatViewProps {
+  appContext?: MexiLiveAppContext;
+}
+
+export const AiChatView: React.FC<AiChatViewProps> = ({ appContext }) => {
+  const [activeThread, setActiveThread] = useState<'hub' | 'support'>('support');
   const [searchQuery, setSearchQuery] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>(() => loadSavedMessages());
   const [input, setInput] = useState('');
@@ -81,6 +86,24 @@ export const AiChatView: React.FC = () => {
     setMessages((prev) => [...prev, userMsg]);
     setInput('');
     setError(null);
+
+    // Sub-1-second live-synced answer for in-app questions
+    const instantReply = tryBuildInstantAppReply(prompt, appContext);
+    if (instantReply) {
+      setIsLoading(true);
+      window.setTimeout(() => {
+        const aiMsg: ChatMessage = {
+          id: `${Date.now()}_m`,
+          role: 'model',
+          text: instantReply,
+          timestamp: Date.now(),
+        };
+        setMessages((prev) => [...prev, aiMsg]);
+        setIsLoading(false);
+      }, 180);
+      return;
+    }
+
     setIsLoading(true);
 
     try {
@@ -90,12 +113,13 @@ export const AiChatView: React.FC = () => {
         body: JSON.stringify({
           history: priorHistory,
           message: prompt,
+          appContext,
         }),
       });
 
       const contentType = response.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
-        throw new Error('Live support server is unavailable right now. Please try again later.');
+        throw new Error('General AI chat requires the live Mexi server backend.');
       }
 
       const payload = (await response.json()) as { text?: string; error?: string };
@@ -112,7 +136,7 @@ export const AiChatView: React.FC = () => {
       };
       setMessages((prev) => [...prev, aiMsg]);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Unable to reach support right now.';
+      const msg = err instanceof Error ? err.message : 'Unable to reach AI Assistant right now.';
       setError(msg);
     } finally {
       setIsLoading(false);
@@ -147,9 +171,6 @@ export const AiChatView: React.FC = () => {
                 </span>
                 <BadgeCheck className="w-4 h-4 text-[#0EA5E9] shrink-0" />
               </div>
-              <p className="text-[11px] text-[#0284C7] dark:text-[#22D3EE] truncate">
-                24/7 Dedicated Support &amp; Assistance
-              </p>
             </div>
           </div>
 

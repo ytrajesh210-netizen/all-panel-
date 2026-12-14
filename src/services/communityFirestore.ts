@@ -353,6 +353,37 @@ export async function toggleSavePostInCloud(input: {
   });
 }
 
+function compressLoadedImageToDataUrl(img: HTMLImageElement): string {
+  const maxWidth = 720;
+  const maxHeight = 720;
+  let { width, height } = img;
+  if (width > maxWidth || height > maxHeight) {
+    const ratio = Math.min(maxWidth / width, maxHeight / height);
+    width = Math.max(1, Math.round(width * ratio));
+    height = Math.max(1, Math.round(height * ratio));
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Image processor unavailable.');
+  }
+  ctx.drawImage(img, 0, 0, width, height);
+
+  let quality = 0.76;
+  let dataUrl = canvas.toDataURL('image/jpeg', quality);
+  while (dataUrl.length > 180_000 && quality > 0.35) {
+    quality -= 0.12;
+    dataUrl = canvas.toDataURL('image/jpeg', quality);
+  }
+  if (dataUrl.length > 210_000) {
+    throw new Error('Photo is still too large after compression.');
+  }
+  return dataUrl;
+}
+
 export function compressImageFileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -361,39 +392,30 @@ export function compressImageFileToDataUrl(file: File): Promise<string> {
       const img = new Image();
       img.onerror = () => reject(new Error('Unsupported image format.'));
       img.onload = () => {
-        const maxWidth = 720;
-        const maxHeight = 720;
-        let { width, height } = img;
-        if (width > maxWidth || height > maxHeight) {
-          const ratio = Math.min(maxWidth / width, maxHeight / height);
-          width = Math.max(1, Math.round(width * ratio));
-          height = Math.max(1, Math.round(height * ratio));
+        try {
+          resolve(compressLoadedImageToDataUrl(img));
+        } catch (err) {
+          reject(err);
         }
-
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('Image processor unavailable.'));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-
-        let quality = 0.76;
-        let dataUrl = canvas.toDataURL('image/jpeg', quality);
-        while (dataUrl.length > 180_000 && quality > 0.35) {
-          quality -= 0.12;
-          dataUrl = canvas.toDataURL('image/jpeg', quality);
-        }
-        if (dataUrl.length > 210_000) {
-          reject(new Error('Photo is still too large after compression.'));
-          return;
-        }
-        resolve(dataUrl);
       };
       img.src = typeof reader.result === 'string' ? reader.result : '';
     };
     reader.readAsDataURL(file);
+  });
+}
+
+export function compressImageUrlToDataUrl(srcUrl: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onerror = () => reject(new Error('Could not prepare selected photo.'));
+    img.onload = () => {
+      try {
+        resolve(compressLoadedImageToDataUrl(img));
+      } catch (err) {
+        reject(err);
+      }
+    };
+    img.src = srcUrl;
   });
 }
