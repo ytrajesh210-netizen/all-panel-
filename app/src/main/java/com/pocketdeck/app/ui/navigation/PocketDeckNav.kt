@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -36,11 +37,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.pocketdeck.app.data.local.AppPreferencesRepository
-import com.pocketdeck.app.data.model.SavedWebsite
 import com.pocketdeck.app.data.remote.GeminiChatService
 import com.pocketdeck.app.data.remote.RemoteCatalogService
 import com.pocketdeck.app.ui.screens.apphub.AppHubScreen
 import com.pocketdeck.app.ui.screens.apphub.AppHubViewModel
+import com.pocketdeck.app.ui.screens.apphub.ExternalWebViewActivity
 import com.pocketdeck.app.ui.screens.apphub.WebViewScreen
 import com.pocketdeck.app.ui.screens.chat.AiChatScreen
 import com.pocketdeck.app.ui.screens.chat.AiChatViewModel
@@ -68,12 +69,12 @@ fun PocketDeckNavHost(
     remoteCatalogService: RemoteCatalogService
 ) {
     val navController = rememberNavController()
+    val context = LocalContext.current
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     var bootChecked by remember { mutableStateOf(false) }
     var liveCloudUrl by remember { mutableStateOf<String?>(null) }
     var isLiveShellReady by remember { mutableStateOf(false) }
-    var activeWebsite by remember { mutableStateOf<SavedWebsite?>(null) }
 
     LaunchedEffect(Unit) {
         val autoLaunchLive = repository.autoLiveCloudFlow.first()
@@ -147,7 +148,7 @@ fun PocketDeckNavHost(
                         AppHubScreen(
                             viewModel = appHubViewModel,
                             onOpenWebsite = { site ->
-                                activeWebsite = site
+                                ExternalWebViewActivity.launch(context, site.name, site.url)
                             }
                         )
                     }
@@ -194,38 +195,22 @@ fun PocketDeckNavHost(
         }
 
         liveCloudUrl?.let { cloudUrl ->
-            val showLiveShell = isLiveShellReady && activeWebsite == null
             WebViewScreen(
                 title = "Mexi",
                 initialUrl = cloudUrl,
                 isLiveShell = true,
-                isVisible = showLiveShell,
-                modifier = Modifier.zIndex(if (showLiveShell) 2f else 0f),
+                isVisible = isLiveShellReady,
+                modifier = Modifier.zIndex(if (isLiveShellReady) 2f else 0f),
                 onPageReady = {
                     isLiveShellReady = true
                 },
                 onOpenExternalSite = { siteName, siteUrl ->
-                    activeWebsite = SavedWebsite(
-                        id = "live_${siteUrl.hashCode()}",
-                        name = siteName,
-                        url = siteUrl,
-                        accentHex = 0xFF7C3AED
-                    )
+                    ExternalWebViewActivity.launch(context, siteName, siteUrl)
                 },
                 onClose = {
                     isLiveShellReady = false
                     liveCloudUrl = null
                 }
-            )
-        }
-
-        activeWebsite?.let { site ->
-            WebViewScreen(
-                title = site.name,
-                initialUrl = site.url,
-                isLiveShell = false,
-                modifier = Modifier.zIndex(3f),
-                onClose = { activeWebsite = null }
             )
         }
     }

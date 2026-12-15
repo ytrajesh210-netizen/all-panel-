@@ -53,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.ViewCompat
@@ -136,6 +137,7 @@ fun WebViewScreen(
     onOpenExternalSite: ((name: String, url: String) -> Unit)? = null
 ) {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    val focusManager = LocalFocusManager.current
     var loadProgress by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(true) }
     var canWebViewGoBack by remember { mutableStateOf(false) }
@@ -242,8 +244,8 @@ fun WebViewScreen(
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                     visibility = if (isVisible) View.VISIBLE else View.GONE
-                    isFocusable = isVisible
-                    isFocusableInTouchMode = isVisible
+                    isFocusable = false
+                    isFocusableInTouchMode = false
                     descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
                 }
                 val webView = WebView(ctx).apply {
@@ -257,6 +259,7 @@ fun WebViewScreen(
                     descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
                     setOnTouchListener { view, event ->
                         if (event.action == MotionEvent.ACTION_DOWN) {
+                            focusManager.clearFocus()
                             if (!view.isFocusable) {
                                 view.isFocusable = true
                             }
@@ -264,7 +267,7 @@ fun WebViewScreen(
                                 view.isFocusableInTouchMode = true
                             }
                             if (!view.hasFocus()) {
-                                view.requestFocus()
+                                view.requestFocusFromTouch()
                             }
                         }
                         false
@@ -458,21 +461,14 @@ fun WebViewScreen(
                 if (view.visibility != targetVisibility) {
                     view.visibility = targetVisibility
                 }
-                if (container.isFocusable != isVisible) {
-                    container.isFocusable = isVisible
-                }
-                if (container.isFocusableInTouchMode != isVisible) {
-                    container.isFocusableInTouchMode = isVisible
-                }
                 if (view.isFocusable != isVisible) {
                     view.isFocusable = isVisible
                 }
                 if (view.isFocusableInTouchMode != isVisible) {
                     view.isFocusableInTouchMode = isVisible
                 }
-                if (!isVisible && (container.hasFocus() || view.hasFocus())) {
+                if (!isVisible && view.hasFocus()) {
                     view.clearFocus()
-                    container.clearFocus()
                 }
             }
         )
