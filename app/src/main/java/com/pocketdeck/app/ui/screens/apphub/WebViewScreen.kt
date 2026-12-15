@@ -23,6 +23,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,11 +31,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.LinearProgressIndicator
@@ -52,6 +55,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
@@ -206,7 +211,12 @@ fun WebViewScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            webViewRef?.destroy()
+            webViewRef?.let { view ->
+                (view.parent as? ViewGroup)?.let { parent ->
+                    ViewCompat.setOnApplyWindowInsetsListener(parent, null)
+                }
+                view.destroy()
+            }
         }
     }
 
@@ -217,7 +227,7 @@ fun WebViewScreen(
                 if (isVisible) {
                     Modifier
                         .background(if (isLiveShell) Color(0xFF0A0C10) else MaterialTheme.colorScheme.background)
-                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
                 } else {
                     Modifier
                 }
@@ -226,10 +236,20 @@ fun WebViewScreen(
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
-                WebView(ctx).apply {
+                val container = FrameLayout(ctx).apply {
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    visibility = if (isVisible) View.VISIBLE else View.GONE
+                    isFocusable = isVisible
+                    isFocusableInTouchMode = isVisible
+                    descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+                }
+                val webView = WebView(ctx).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
                     )
                     visibility = if (isVisible) View.VISIBLE else View.GONE
                     isFocusable = isVisible
@@ -401,16 +421,48 @@ fun WebViewScreen(
                     }
 
                     loadUrl(initialUrl)
-                    webViewRef = this
                 }
+                container.addView(webView)
+                if (isLiveShell) {
+                    var lastImeDp = -1
+                    ViewCompat.setOnApplyWindowInsetsListener(container) { v, insets ->
+                        val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+                        val sysBottom = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
+                        val overlapPx = (imeBottom - sysBottom).coerceAtLeast(0)
+                        val density = v.resources.displayMetrics.density
+                        val overlapDp = if (density > 0f) (overlapPx / density).toInt() else 0
+                        if (overlapDp != lastImeDp) {
+                            lastImeDp = overlapDp
+                            webView.post {
+                                webView.evaluateJavascript(
+                                    "window.__mexiSetImeBottom && window.__mexiSetImeBottom($overlapDp);",
+                                    null
+                                )
+                            }
+                        }
+                        insets
+                    }
+                }
+                webViewRef = webView
+                container
             },
-            update = { view ->
+            update = { container ->
+                val view = container.getChildAt(0) as? WebView ?: return@AndroidView
                 if (webViewRef !== view) {
                     webViewRef = view
                 }
                 val targetVisibility = if (isVisible) View.VISIBLE else View.GONE
+                if (container.visibility != targetVisibility) {
+                    container.visibility = targetVisibility
+                }
                 if (view.visibility != targetVisibility) {
                     view.visibility = targetVisibility
+                }
+                if (container.isFocusable != isVisible) {
+                    container.isFocusable = isVisible
+                }
+                if (container.isFocusableInTouchMode != isVisible) {
+                    container.isFocusableInTouchMode = isVisible
                 }
                 if (view.isFocusable != isVisible) {
                     view.isFocusable = isVisible
@@ -418,8 +470,9 @@ fun WebViewScreen(
                 if (view.isFocusableInTouchMode != isVisible) {
                     view.isFocusableInTouchMode = isVisible
                 }
-                if (!isVisible && view.hasFocus()) {
+                if (!isVisible && (container.hasFocus() || view.hasFocus())) {
                     view.clearFocus()
+                    container.clearFocus()
                 }
             }
         )

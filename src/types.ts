@@ -148,6 +148,7 @@ declare global {
       openExternalUrl?: (url: string) => void;
     };
     __mexiResolveGoogleAuth?: (idToken: string | null, errorMsg: string | null) => void;
+    __mexiSetImeBottom?: (bottomPx: number) => void;
   }
 }
 

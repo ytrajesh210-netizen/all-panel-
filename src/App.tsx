@@ -663,6 +663,12 @@ export default function App() {
     };
 
     syncViewportHeight();
+    window.__mexiSetImeBottom = (bottomPx: number) => {
+      document.documentElement.style.setProperty(
+        '--mexi-ime-bottom',
+        `${Math.max(0, Math.round(bottomPx))}px`
+      );
+    };
     const timer = window.setTimeout(syncViewportHeight, 150);
     window.addEventListener('resize', syncViewportHeight);
     window.visualViewport?.addEventListener('resize', syncViewportHeight);
@@ -670,6 +676,7 @@ export default function App() {
       window.clearTimeout(timer);
       window.removeEventListener('resize', syncViewportHeight);
       window.visualViewport?.removeEventListener('resize', syncViewportHeight);
+      delete window.__mexiSetImeBottom;
     };
   }, []);
 
@@ -813,7 +820,10 @@ export default function App() {
   const activeUser = effectiveUser;
 
   return (
-    <div className="w-full min-h-[var(--app-vh,100svh)] h-[var(--app-vh,100svh)] bg-[#F6F7FB] dark:bg-[#0A0C10] text-slate-900 dark:text-slate-100 flex flex-col">
+    <div
+      className="w-full min-h-[var(--app-vh,100svh)] h-[var(--app-vh,100svh)] bg-[#F6F7FB] dark:bg-[#0A0C10] text-slate-900 dark:text-slate-100 flex flex-col"
+      style={{ paddingBottom: 'var(--mexi-ime-bottom, 0px)' }}
+    >
       <div className="max-w-7xl w-full mx-auto lg:px-6 lg:py-6 flex-1 min-h-0 flex flex-col">
         <header className="hidden lg:flex items-center justify-between gap-8 pb-4 shrink-0">
           <span className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
