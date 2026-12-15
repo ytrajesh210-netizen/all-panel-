@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -199,7 +200,7 @@ fun WebViewScreen(
         }
     }
 
-    BackHandler(enabled = !isLiveShell || (isVisible && canWebViewGoBack)) {
+    BackHandler(enabled = isVisible && (!isLiveShell || canWebViewGoBack)) {
         handleBackNavigation()
     }
 
@@ -214,12 +215,13 @@ fun WebViewScreen(
             .fillMaxSize()
             .then(
                 if (isVisible) {
-                    Modifier.background(if (isLiveShell) Color(0xFF0A0C10) else MaterialTheme.colorScheme.background)
+                    Modifier
+                        .background(if (isLiveShell) Color(0xFF0A0C10) else MaterialTheme.colorScheme.background)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
                 } else {
                     Modifier
                 }
             )
-            .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -229,27 +231,44 @@ fun WebViewScreen(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
-                    visibility = if (isVisible) View.VISIBLE else View.INVISIBLE
-                    setBackgroundColor(0xFF0A0C10.toInt())
+                    visibility = if (isVisible) View.VISIBLE else View.GONE
+                    isFocusable = isVisible
+                    isFocusableInTouchMode = isVisible
+                    descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+                    setOnTouchListener { view, event ->
+                        if (event.action == MotionEvent.ACTION_DOWN) {
+                            if (!view.isFocusable) {
+                                view.isFocusable = true
+                            }
+                            if (!view.isFocusableInTouchMode) {
+                                view.isFocusableInTouchMode = true
+                            }
+                            if (!view.hasFocus()) {
+                                view.requestFocus()
+                            }
+                        }
+                        false
+                    }
+                    setBackgroundColor(if (isLiveShell) 0xFF0A0C10.toInt() else android.graphics.Color.WHITE)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    settings.databaseEnabled = true
                     settings.useWideViewPort = true
                     settings.loadWithOverviewMode = true
                     settings.setSupportZoom(!isLiveShell)
                     settings.builtInZoomControls = !isLiveShell
                     settings.displayZoomControls = false
                     settings.cacheMode = WebSettings.LOAD_DEFAULT
-                    if (isLiveShell) {
-                        settings.javaScriptCanOpenWindowsAutomatically = true
-                        settings.setSupportMultipleWindows(false)
-                        settings.userAgentString = settings.userAgentString
-                            .replace("; wv", "")
-                            .replace(Regex("Version/\\d+\\.\\d+\\s*"), "")
-                        val currentWebView = this
-                        CookieManager.getInstance().apply {
-                            setAcceptCookie(true)
-                            setAcceptThirdPartyCookies(currentWebView, true)
-                        }
+                    settings.javaScriptCanOpenWindowsAutomatically = true
+                    settings.setSupportMultipleWindows(false)
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    settings.userAgentString = settings.userAgentString
+                        .replace("; wv", "")
+                        .replace(Regex("Version/\\d+\\.\\d+\\s*"), "")
+                    val currentWebView = this
+                    CookieManager.getInstance().apply {
+                        setAcceptCookie(true)
+                        setAcceptThirdPartyCookies(currentWebView, true)
                     }
 
                     if (isLiveShell) {
@@ -386,16 +405,27 @@ fun WebViewScreen(
                 }
             },
             update = { view ->
-                webViewRef = view
-                val targetVisibility = if (isVisible) View.VISIBLE else View.INVISIBLE
+                if (webViewRef !== view) {
+                    webViewRef = view
+                }
+                val targetVisibility = if (isVisible) View.VISIBLE else View.GONE
                 if (view.visibility != targetVisibility) {
                     view.visibility = targetVisibility
+                }
+                if (view.isFocusable != isVisible) {
+                    view.isFocusable = isVisible
+                }
+                if (view.isFocusableInTouchMode != isVisible) {
+                    view.isFocusableInTouchMode = isVisible
+                }
+                if (!isVisible && view.hasFocus()) {
+                    view.clearFocus()
                 }
             }
         )
 
         // Left & right side-edge swipe fallback so swiping inward always returns to App Hub
-        if (!isLiveShell || (isVisible && canWebViewGoBack)) {
+        if (isVisible && (!isLiveShell || canWebViewGoBack)) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)

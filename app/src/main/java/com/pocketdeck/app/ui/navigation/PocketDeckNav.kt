@@ -194,12 +194,13 @@ fun PocketDeckNavHost(
         }
 
         liveCloudUrl?.let { cloudUrl ->
+            val showLiveShell = isLiveShellReady && activeWebsite == null
             WebViewScreen(
                 title = "Mexi",
                 initialUrl = cloudUrl,
                 isLiveShell = true,
-                isVisible = isLiveShellReady,
-                modifier = Modifier.zIndex(if (isLiveShellReady) 2f else 0f),
+                isVisible = showLiveShell,
+                modifier = Modifier.zIndex(if (showLiveShell) 2f else 0f),
                 onPageReady = {
                     isLiveShellReady = true
                 },

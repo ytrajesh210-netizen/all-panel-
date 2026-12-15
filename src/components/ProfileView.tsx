@@ -14,7 +14,6 @@ import {
   MessageSquare,
   Palette,
   Phone,
-  Plus,
   Rocket,
   ShieldAlert,
   ShieldCheck,
@@ -774,14 +773,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   ? 'Tap Save on any post in the Home community feed to keep it here.'
                   : 'Tap Like on posts in the Home community feed to collect them here.'}
             </p>
-            <button
-              type="button"
-              onClick={() => onOpenHomeTab?.()}
-              className="mt-4 min-h-[42px] px-4 rounded-xl bg-slate-200/80 dark:bg-[#171E2E] hover:bg-slate-300/80 dark:hover:bg-[#1F293D] text-xs font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              {profileTab === 'posts' ? 'Publish on Home Feed' : 'Browse Home Feed'}
-            </button>
           </div>
         ) : (
           <div className="space-y-2.5">
