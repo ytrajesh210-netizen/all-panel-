@@ -1,14 +1,16 @@
 package com.pocketdeck.app.ui.screens.apphub
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -18,6 +20,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -29,6 +32,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -40,9 +44,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import org.json.JSONObject
 import kotlin.math.abs
 
 private class SwipeBackFrameLayout(
@@ -117,12 +123,241 @@ class ExternalWebViewActivity : ComponentActivity() {
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var pageLoadFailed = false
+    private var expiresAtMs: Long = -1L
+    private var isPaidApp: Boolean = false
+    private var currentAppId: String = ""
+    private var initialTargetUrl: String = ""
+    private var needsInitialLogoutCleanup: Boolean = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var expiryRunnable: Runnable? = null
+    private var statusTickRunnable: Runnable? = null
+    private var statusBadgeView: TextView? = null
+    private var forceCloseReceiver: BroadcastReceiver? = null
 
     private fun checkOnline(): Boolean {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun formatPaidStatusLabel(): String {
+        val exp = expiresAtMs
+        if (exp < 0L) {
+            return "Account Active · Lifetime"
+        }
+        val diffMs = exp - System.currentTimeMillis()
+        if (diffMs <= 0L) {
+            return "Access Expired"
+        }
+        if (diffMs < 60_000L) {
+            val secs = ((diffMs + 999L) / 1000L).coerceAtLeast(1L)
+            return "Account Active · ${secs}s remaining"
+        }
+        if (diffMs < 3_600_000L) {
+            val mins = ((diffMs + 59_999L) / 60_000L).coerceAtLeast(1L)
+            return "Account Active · $mins ${if (mins == 1L) "minute" else "minutes"} remaining"
+        }
+        if (diffMs < 86_400_000L) {
+            val hrs = ((diffMs + 3_599_999L) / 3_600_000L).coerceAtLeast(1L)
+            return "Account Active · $hrs ${if (hrs == 1L) "hour" else "hours"} remaining"
+        }
+        val days = ((diffMs + 86_399_999L) / 86_400_000L).coerceAtLeast(1L)
+        return "Account Active · $days ${if (days == 1L) "day" else "days"} remaining"
+    }
+
+    private fun updateStatusBadgeUi() {
+        val badge = statusBadgeView ?: return
+        val label = formatPaidStatusLabel()
+        badge.text = label
+        val expired = label == "Access Expired"
+        val density = resources.displayMetrics.density
+        badge.setTextColor(Color.parseColor(if (expired) "#F87171" else "#34D399"))
+        badge.background = GradientDrawable().apply {
+            setColor(Color.parseColor(if (expired) "#2D151B" else "#113128"))
+            setStroke(
+                (1f * density).toInt().coerceAtLeast(1),
+                Color.parseColor(if (expired) "#6E2331" else "#1D634E")
+            )
+            cornerRadius = 999f * density
+        }
+    }
+
+    private fun startStatusTicker() {
+        statusTickRunnable?.let { mainHandler.removeCallbacks(it) }
+        statusTickRunnable = null
+        if (!isPaidApp || statusBadgeView == null) return
+        updateStatusBadgeUi()
+        if (expiresAtMs <= 0L) return
+
+        val runnable = object : Runnable {
+            override fun run() {
+                updateStatusBadgeUi()
+                val left = expiresAtMs - System.currentTimeMillis()
+                if (left > 0L) {
+                    val step = if (left <= 86_400_000L) 1_000L else 30_000L
+                    mainHandler.postDelayed(this, step)
+                }
+            }
+        }
+        statusTickRunnable = runnable
+        val left = expiresAtMs - System.currentTimeMillis()
+        if (left > 0L) {
+            val step = if (left <= 86_400_000L) 1_000L else 30_000L
+            mainHandler.postDelayed(runnable, step)
+        }
+    }
+
+    private fun scheduleExpiryCheck(): Boolean {
+        expiryRunnable?.let { mainHandler.removeCallbacks(it) }
+        expiryRunnable = null
+        val targetExpiry = expiresAtMs
+        if (targetExpiry < 0L) return true
+        val remaining = targetExpiry - System.currentTimeMillis()
+        if (remaining <= 0L) {
+            finish()
+            return false
+        }
+        val runnable = object : Runnable {
+            override fun run() {
+                val left = expiresAtMs - System.currentTimeMillis()
+                if (left <= 0L) {
+                    finish()
+                } else {
+                    mainHandler.postDelayed(this, minOf(left + 30L, 86_400_000L))
+                }
+            }
+        }
+        expiryRunnable = runnable
+        mainHandler.postDelayed(runnable, minOf(remaining + 30L, 86_400_000L))
+        return true
+    }
+
+    private fun isMexiShellHost(host: String): Boolean {
+        val clean = host.trim().lowercase()
+        return clean == "ytrajesh210-netizen.github.io" ||
+            clean.endsWith(".run.app") ||
+            clean == "localhost"
+    }
+
+    private fun appSessionPrefKey(url: String): String {
+        val parsed = runCatching { Uri.parse(url) }.getOrNull()
+        val raw = "${parsed?.host.orEmpty()}${parsed?.path.orEmpty()}"
+        return "app_gen_${raw.hashCode()}"
+    }
+
+    private fun markAppSessionCleaned(url: String) {
+        val prefs = getSharedPreferences(PREFS_SESSIONS, Context.MODE_PRIVATE)
+        val globalGen = prefs.getLong(KEY_LOGOUT_GEN, 0L)
+        prefs.edit().putLong(appSessionPrefKey(url), globalGen).apply()
+    }
+
+    private fun clearExternalAppDataNow(targetUrl: String) {
+        val web = webView
+        val jsWipe = """
+            try { sessionStorage.clear(); } catch(e) {}
+            try {
+                Object.keys(localStorage).forEach(function(k) {
+                    if (k.indexOf('mexi_') !== 0 && k.indexOf('pocketdeck_') !== 0) {
+                        localStorage.removeItem(k);
+                    }
+                });
+            } catch(e) {}
+            try {
+                document.cookie.split(';').forEach(function(c) {
+                    var eq = c.indexOf('=');
+                    var name = (eq > -1 ? c.substr(0, eq) : c).trim();
+                    if (name) {
+                        document.cookie = name + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/';
+                    }
+                });
+            } catch(e) {}
+            try {
+                if (window.indexedDB && indexedDB.databases) {
+                    indexedDB.databases().then(function(dbs) {
+                        dbs.forEach(function(d) {
+                            if (d && d.name && d.name.indexOf('firebase') !== 0) {
+                                indexedDB.deleteDatabase(d.name);
+                            }
+                        });
+                    });
+                }
+            } catch(e) {}
+        """.trimIndent()
+        if (web != null) {
+            runCatching { web.evaluateJavascript(jsWipe, null) }
+            runCatching { web.clearCache(true) }
+        }
+        val parsed = runCatching { Uri.parse(targetUrl) }.getOrNull()
+        val host = parsed?.host.orEmpty()
+        val scheme = parsed?.scheme.orEmpty()
+        if (host.isNotBlank() && scheme.isNotBlank() && !isMexiShellHost(host)) {
+            runCatching {
+                WebStorage.getInstance().deleteOrigin("$scheme://$host")
+            }
+        }
+        markAppSessionCleaned(targetUrl)
+    }
+
+    private fun loadTargetUrlCleanly(web: WebView, targetUrl: String) {
+        if (needsInitialLogoutCleanup) {
+            needsInitialLogoutCleanup = false
+            val parsed = runCatching { Uri.parse(targetUrl) }.getOrNull()
+            val host = parsed?.host.orEmpty()
+            val scheme = parsed?.scheme.orEmpty()
+            if (host.isNotBlank() && scheme.isNotBlank() && !isMexiShellHost(host)) {
+                runCatching {
+                    WebStorage.getInstance().deleteOrigin("$scheme://$host")
+                }
+            }
+            markAppSessionCleaned(targetUrl)
+            val quotedUrl = JSONObject.quote(targetUrl)
+            val cleanupHtml = """
+                <!doctype html>
+                <html><head><meta charset="utf-8"></head>
+                <body style="background:#0A0C10;margin:0;">
+                <script>
+                  try { sessionStorage.clear(); } catch(e) {}
+                  try {
+                    Object.keys(localStorage).forEach(function(k) {
+                      if (k.indexOf('mexi_') !== 0 && k.indexOf('pocketdeck_') !== 0) {
+                        localStorage.removeItem(k);
+                      }
+                    });
+                  } catch(e) {}
+                  try {
+                    document.cookie.split(';').forEach(function(c) {
+                      var eq = c.indexOf('=');
+                      var name = (eq > -1 ? c.substr(0, eq) : c).trim();
+                      if (name) {
+                        document.cookie = name + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/';
+                      }
+                    });
+                  } catch(e) {}
+                  try {
+                    if (window.indexedDB && indexedDB.databases) {
+                      indexedDB.databases().then(function(dbs) {
+                        dbs.forEach(function(d) {
+                          if (d && d.name && d.name.indexOf('firebase') !== 0) {
+                            indexedDB.deleteDatabase(d.name);
+                          }
+                        });
+                      }).catch(function(){}).finally(function() {
+                        window.location.replace($quotedUrl);
+                      });
+                    } else {
+                      window.location.replace($quotedUrl);
+                    }
+                  } catch(e) {
+                    window.location.replace($quotedUrl);
+                  }
+                </script>
+                </body></html>
+            """.trimIndent()
+            web.loadDataWithBaseURL(targetUrl, cleanupHtml, "text/html", "utf-8", targetUrl)
+            return
+        }
+        web.loadUrl(targetUrl)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -136,10 +371,39 @@ class ExternalWebViewActivity : ComponentActivity() {
         )
 
         val initialUrl = intent.getStringExtra(EXTRA_URL)?.trim().orEmpty()
-        if (initialUrl.isBlank()) {
+        initialTargetUrl = initialUrl
+        expiresAtMs = intent.getLongExtra(EXTRA_EXPIRES_AT, -1L)
+        isPaidApp = intent.getBooleanExtra(EXTRA_IS_PAID, false)
+        currentAppId = intent.getStringExtra(EXTRA_APP_ID)?.trim().orEmpty()
+
+        if (initialUrl.isBlank() || !scheduleExpiryCheck()) {
             finish()
             return
         }
+
+        val prefs = getSharedPreferences(PREFS_SESSIONS, Context.MODE_PRIVATE)
+        val globalGen = prefs.getLong(KEY_LOGOUT_GEN, 0L)
+        val appGen = prefs.getLong(appSessionPrefKey(initialUrl), 0L)
+        needsInitialLogoutCleanup = globalGen > appGen
+
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == ACTION_FORCE_CLOSE) {
+                    val shouldClear = intent.getBooleanExtra(EXTRA_CLEAR_SESSION, false)
+                    if (shouldClear) {
+                        clearExternalAppDataNow(initialTargetUrl)
+                    }
+                    finish()
+                }
+            }
+        }
+        forceCloseReceiver = receiver
+        ContextCompat.registerReceiver(
+            this,
+            receiver,
+            IntentFilter(ACTION_FORCE_CLOSE),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
 
         val density = resources.displayMetrics.density
         val edgeWidthPx = 18f * density
@@ -155,6 +419,113 @@ class ExternalWebViewActivity : ComponentActivity() {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#0A0C10"))
+        }
+
+        val verticalHost = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#0A0C10"))
+        }
+
+        if (isPaidApp) {
+            val headerBar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundColor(Color.parseColor("#0B0F19"))
+                val hPad = (12 * density).toInt()
+                val vPad = (8 * density).toInt()
+                setPadding(hPad, vPad, hPad, vPad)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+
+            val badgeHolder = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+
+            val badgeView = TextView(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.START or Gravity.CENTER_VERTICAL
+                )
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                val pH = (12 * density).toInt()
+                val pV = (6 * density).toInt()
+                setPadding(pH, pV, pH, pV)
+            }
+            statusBadgeView = badgeView
+            badgeHolder.addView(badgeView)
+
+            val logoutBtn = TextView(this).apply {
+                text = "Logout"
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#F87171"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                minHeight = (36 * density).toInt()
+                val pH = (14 * density).toInt()
+                val pV = (6 * density).toInt()
+                setPadding(pH, pV, pH, pV)
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#24141A"))
+                    setStroke(
+                        (1f * density).toInt().coerceAtLeast(1),
+                        Color.parseColor("#4C1D24")
+                    )
+                    cornerRadius = 10f * density
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    marginStart = (10 * density).toInt()
+                }
+                setOnClickListener {
+                    clearExternalAppDataNow(initialTargetUrl)
+                    if (currentAppId.isNotBlank()) {
+                        sendBroadcast(
+                            Intent(ACTION_APP_LOGOUT).apply {
+                                setPackage(packageName)
+                                putExtra(EXTRA_APP_ID, currentAppId)
+                            }
+                        )
+                    }
+                    finish()
+                }
+            }
+
+            headerBar.addView(badgeHolder)
+            headerBar.addView(logoutBtn)
+
+            val divider = View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (1f * density).toInt().coerceAtLeast(1)
+                )
+                setBackgroundColor(Color.parseColor("#1E293B"))
+            }
+
+            verticalHost.addView(headerBar)
+            verticalHost.addView(divider)
+            startStatusTicker()
+        }
+
+        val webContainer = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
             )
             setBackgroundColor(Color.parseColor("#0A0C10"))
         }
@@ -266,7 +637,7 @@ class ExternalWebViewActivity : ComponentActivity() {
                 val current = webView
                 if (current != null) {
                     if (current.url.isNullOrBlank()) {
-                        current.loadUrl(initialUrl)
+                        loadTargetUrlCleanly(current, initialUrl)
                     } else {
                         current.reload()
                     }
@@ -382,14 +753,16 @@ class ExternalWebViewActivity : ComponentActivity() {
             }
 
             if (checkOnline()) {
-                loadUrl(initialUrl)
+                loadTargetUrlCleanly(this, initialUrl)
             }
         }
 
         webView = web
-        rootLayout.addView(web)
-        rootLayout.addView(progressBar)
-        rootLayout.addView(offlineOverlay)
+        webContainer.addView(web)
+        webContainer.addView(progressBar)
+        webContainer.addView(offlineOverlay)
+        verticalHost.addView(webContainer)
+        rootLayout.addView(verticalHost)
 
         ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { view, windowInsets ->
             val sysInsets = windowInsets.getInsets(
@@ -405,7 +778,6 @@ class ExternalWebViewActivity : ComponentActivity() {
 
         setContentView(rootLayout)
 
-        val mainHandler = Handler(Looper.getMainLooper())
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         connectivityManager = cm
         val callback = object : ConnectivityManager.NetworkCallback() {
@@ -467,7 +839,25 @@ class ExternalWebViewActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        scheduleExpiryCheck()
+        startStatusTicker()
+    }
+
     override fun onDestroy() {
+        expiryRunnable?.let { mainHandler.removeCallbacks(it) }
+        expiryRunnable = null
+
+        statusTickRunnable?.let { mainHandler.removeCallbacks(it) }
+        statusTickRunnable = null
+        statusBadgeView = null
+
+        forceCloseReceiver?.let { receiver ->
+            runCatching { unregisterReceiver(receiver) }
+        }
+        forceCloseReceiver = null
+
         val cm = connectivityManager
         val cb = networkCallback
         if (cm != null && cb != null) {
@@ -486,14 +876,33 @@ class ExternalWebViewActivity : ComponentActivity() {
     }
 
     companion object {
+        const val ACTION_FORCE_CLOSE = "com.pocketdeck.app.ACTION_FORCE_CLOSE_EXTERNAL"
+        const val ACTION_APP_LOGOUT = "com.pocketdeck.app.ACTION_EXTERNAL_APP_LOGOUT"
+        const val EXTRA_APP_ID = "extra_app_id"
+        const val EXTRA_CLEAR_SESSION = "extra_clear_session"
+        const val PREFS_SESSIONS = "mexi_external_sessions"
+        const val KEY_LOGOUT_GEN = "global_logout_gen"
+
         private const val EXTRA_TITLE = "extra_title"
         private const val EXTRA_URL = "extra_url"
+        private const val EXTRA_EXPIRES_AT = "extra_expires_at"
+        private const val EXTRA_IS_PAID = "extra_is_paid"
 
-        fun launch(context: Context, title: String, url: String) {
+        fun launch(
+            context: Context,
+            title: String,
+            url: String,
+            expiresAtMs: Long = -1L,
+            isPaid: Boolean = false,
+            appId: String = ""
+        ) {
             if (url.isBlank()) return
             val intent = Intent(context, ExternalWebViewActivity::class.java).apply {
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_URL, url)
+                putExtra(EXTRA_EXPIRES_AT, expiresAtMs)
+                putExtra(EXTRA_IS_PAID, isPaid)
+                putExtra(EXTRA_APP_ID, appId)
             }
             context.startActivity(intent)
         }

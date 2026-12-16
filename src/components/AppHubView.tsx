@@ -9,6 +9,7 @@ import {
   ExternalLink,
   Lock,
   LockOpen,
+  LogOut,
   Pin,
   PinOff,
   Plus,
@@ -33,6 +34,7 @@ import {
 } from '../types';
 import {
   extractDomainLabel,
+  formatRemainingAccessLabel,
   isAppPinRevoked,
   isLifetimeGrant,
   loadUnlockedPaidApps,
@@ -165,6 +167,8 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   const [pinShakeAnim, setPinShakeAnim] = useState(false);
   const [localAlert, setLocalAlert] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [timerEpoch, setTimerEpoch] = useState(0);
+  const [activeExternalSite, setActiveExternalSite] = useState<SavedWebsite | null>(null);
   const [userPinnedIds, setUserPinnedIds] = useState<string[]>(() => loadUserPinnedApps(userId));
   const [userUnpinnedCloudIds, setUserUnpinnedCloudIds] = useState<string[]>(() =>
     loadUserPinnedApps(`${userId}_unpinned`)
@@ -253,21 +257,55 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   ]);
 
   useEffect(() => {
+    const syncNow = () => setNowMs(Date.now());
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncNow();
+      }
+    };
+    const handleResumeFromShell = () => {
+      syncNow();
+      setActiveExternalSite(null);
+    };
+    window.addEventListener('focus', syncNow);
+    window.addEventListener('mexi:shell-resume', handleResumeFromShell);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('focus', syncNow);
+      window.removeEventListener('mexi:shell-resume', handleResumeFromShell);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!currentUserAccess) return;
     const now = Date.now();
     const entries = currentUserAccess.appGrants
       ? Object.values(currentUserAccess.appGrants)
       : [currentUserAccess];
-    const hasShortActive = entries.some(
-      (entry) => !isLifetimeGrant(entry) && entry.expiresAt > now && entry.expiresAt - now <= 86_400_000
-    );
-    if (!hasShortActive) return;
+    const activeExpiries = entries
+      .filter((entry) => !isLifetimeGrant(entry) && entry.expiresAt > now)
+      .map((entry) => entry.expiresAt);
+    if (activeExpiries.length === 0) return;
 
-    const interval = window.setInterval(() => {
+    const minRemainingMs = Math.max(0, Math.min(...activeExpiries) - now);
+    const exactTimeout = window.setTimeout(() => {
       setNowMs(Date.now());
-    }, 1_000);
-    return () => window.clearInterval(interval);
-  }, [currentUserAccess]);
+      setTimerEpoch((n) => n + 1);
+    }, Math.min(minRemainingMs + 40, 2_147_483_000));
+
+    const interval =
+      minRemainingMs <= 86_400_000
+        ? window.setInterval(() => {
+            setNowMs(Date.now());
+          }, 1_000)
+        : null;
+
+    return () => {
+      window.clearTimeout(exactTimeout);
+      if (interval !== null) window.clearInterval(interval);
+    };
+  }, [currentUserAccess, timerEpoch]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const filteredWebsites = normalizedQuery
@@ -388,10 +426,12 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!activeWebSite) return;
-    if (!isAppProtected(activeWebSite)) return;
+    const runningSite = activeWebSite || activeExternalSite;
+    if (!runningSite) return;
+    if (!isAppProtected(runningSite)) return;
+    if (!hasCloudSnapshot) return;
 
-    const latestSite = websites.find((w) => w.id === activeWebSite.id) || activeWebSite;
+    const latestSite = websites.find((w) => w.id === runningSite.id) || runningSite;
     const expectedHash = resolveUserPasscodeHash(
       latestSite.id,
       isOwner,
@@ -407,8 +447,13 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
         const cleaned = removeUnlockedPaidApp(userId, latestSite.id);
         setUnlockedApps(cleaned);
       }
-      window.MexiNative?.closeLiveShell?.();
-      closeWebView();
+      if (activeExternalSite) {
+        window.MexiNative?.closeExternalWebView?.();
+        setActiveExternalSite(null);
+      }
+      if (activeWebSite) {
+        closeWebView();
+      }
       onForceReturnToAppHub();
       setLockingNoticeName(latestSite.name);
       window.setTimeout(() => {
@@ -416,15 +461,17 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
       }, 650);
       setLocalAlert(
         pinRevoked
-          ? `Passcode removed for ${latestSite.name} — logged out to Apps Hub.`
-          : `Access ended for ${latestSite.name} — logged out to Apps Hub.`
+          ? `Passcode removed for ${latestSite.name} — locked automatically.`
+          : `Access ended or removed for ${latestSite.name} — locked automatically.`
       );
     }
   }, [
+    activeExternalSite,
     activeWebSite,
     appPinHashes,
     closeWebView,
     currentUserAccess,
+    hasCloudSnapshot,
     isAppProtected,
     isAppUnlockedForUser,
     isOwner,
@@ -543,19 +590,68 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     ]
   );
 
-  const launchSiteDirect = useCallback((site: SavedWebsite) => {
-    setMenuOpenId(null);
-    if (window.MexiNative?.openWebsite) {
-      window.MexiNative.openWebsite(site.name, site.url);
-      return;
-    }
-    setWebLoading(true);
-    if (!pushedHistoryRef.current) {
-      window.history.pushState({ mexiWebView: site.id }, '');
-      pushedHistoryRef.current = true;
-    }
-    setActiveWebSite(site);
-  }, []);
+  const getAppAccessExpiresAtMs = useCallback(
+    (site: SavedWebsite): number => {
+      if (!isAppProtected(site)) return -1;
+      if (isOwner && !currentUserAccess) return -1;
+      if (!currentUserAccess) return 0;
+      const entry = currentUserAccess.appGrants?.[site.id] || currentUserAccess.appGrants?.['all'];
+      if (entry) {
+        return isLifetimeGrant(entry) ? -1 : entry.expiresAt;
+      }
+      return isLifetimeGrant(currentUserAccess) ? -1 : currentUserAccess.expiresAt;
+    },
+    [currentUserAccess, isAppProtected, isOwner]
+  );
+
+  const getAppAccountStatusLabel = useCallback(
+    (site: SavedWebsite, timestamp: number = nowMs): { active: boolean; text: string } => {
+      if (isOwner && !currentUserAccess) {
+        return { active: true, text: 'Account Active · Lifetime' };
+      }
+      if (!currentUserAccess) {
+        return { active: false, text: 'Access Expired' };
+      }
+      const entry = currentUserAccess.appGrants?.[site.id] || currentUserAccess.appGrants?.['all'];
+      const targetGrant = entry
+        ? {
+            ...currentUserAccess,
+            expiresAt: entry.expiresAt,
+            durationUnit: entry.durationUnit,
+            durationValue: entry.durationValue,
+          }
+        : currentUserAccess;
+      const status = formatRemainingAccessLabel(targetGrant, timestamp);
+      return status.active
+        ? { active: true, text: `Account Active · ${status.text}` }
+        : { active: false, text: 'Access Expired' };
+    },
+    [currentUserAccess, isOwner, nowMs]
+  );
+
+  const launchSiteDirect = useCallback(
+    (site: SavedWebsite) => {
+      setMenuOpenId(null);
+      if (window.MexiNative?.openWebsite) {
+        const expiresAtMs = getAppAccessExpiresAtMs(site);
+        const isPaid = site.tier === 'paid';
+        setActiveExternalSite(site);
+        if (typeof window.MexiNative.openWebsiteWithExpiry === 'function') {
+          window.MexiNative.openWebsiteWithExpiry(site.id, site.name, site.url, expiresAtMs, isPaid);
+        } else {
+          window.MexiNative.openWebsite(site.name, site.url);
+        }
+        return;
+      }
+      setWebLoading(true);
+      if (!pushedHistoryRef.current) {
+        window.history.pushState({ mexiWebView: site.id }, '');
+        pushedHistoryRef.current = true;
+      }
+      setActiveWebSite(site);
+    },
+    [getAppAccessExpiresAtMs]
+  );
 
   const closeUnlockScreen = useCallback(() => {
     if (unlockLaunchTimerRef.current !== null) {
@@ -569,6 +665,60 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     setClaimingDevice(false);
     setPinShakeAnim(false);
   }, []);
+
+  useEffect(() => {
+    if (!unlockTargetSite || !hasCloudSnapshot || unlockSuccessAnim) return;
+    if (!isAppBadgeUnlockedForUser(unlockTargetSite, nowMs)) {
+      const targetName = unlockTargetSite.name;
+      closeUnlockScreen();
+      setLocalAlert(`Access expired or removed for ${targetName} — app locked.`);
+    }
+  }, [
+    closeUnlockScreen,
+    hasCloudSnapshot,
+    isAppBadgeUnlockedForUser,
+    nowMs,
+    unlockSuccessAnim,
+    unlockTargetSite,
+  ]);
+
+  useEffect(() => {
+    const handleAppLockEvent = (event: Event) => {
+      const appId = (event as CustomEvent<{ appId?: string }>)?.detail?.appId?.trim();
+      const now = Date.now();
+      setNowMs(now);
+      setActiveExternalSite(null);
+      if (!appId) return;
+      const cleaned = removeUnlockedPaidApp(userId, appId);
+      setUnlockedApps(cleaned);
+      const targetSite = websites.find((w) => w.id === appId);
+      if (
+        targetSite &&
+        isAppProtected(targetSite) &&
+        isAppBadgeUnlockedForUser(targetSite, now) &&
+        !(isOwner && !currentUserAccess)
+      ) {
+        setLocalAlert(null);
+        setUnlockTargetSite(targetSite);
+        setUnlockPin('');
+        setUnlockError(null);
+        setUnlockSuccessAnim(false);
+        setClaimingDevice(false);
+        setPinShakeAnim(false);
+        return;
+      }
+      const siteName = targetSite?.name || 'Paid App';
+      setLocalAlert(
+        targetSite && isAppProtected(targetSite) && !isAppBadgeUnlockedForUser(targetSite, now)
+          ? `Access expired or removed for ${siteName} — app locked.`
+          : `Logged out of ${siteName}.`
+      );
+    };
+    window.addEventListener('mexi:lock-app', handleAppLockEvent);
+    return () => {
+      window.removeEventListener('mexi:lock-app', handleAppLockEvent);
+    };
+  }, [currentUserAccess, isAppBadgeUnlockedForUser, isAppProtected, isOwner, userId, websites]);
 
   const handleOpenSite = (site: SavedWebsite) => {
     setMenuOpenId(null);
@@ -1514,6 +1664,53 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
           className="fixed inset-0 z-50 bg-[#0A0C10] flex flex-col animate-mexi-reveal"
           style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}
         >
+          {isAppProtected(activeWebSite) && (() => {
+            const statusInfo = getAppAccountStatusLabel(activeWebSite, nowMs);
+            return (
+              <div className="px-3 py-1.5 bg-[#0B0F19] border-b border-slate-800/80 flex items-center justify-between gap-2 shrink-0">
+                <div
+                  className={`px-3 py-1 rounded-full border text-[11.5px] font-semibold tabular-nums truncate ${
+                    statusInfo.active
+                      ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-400'
+                      : 'bg-red-500/15 border-red-500/35 text-red-400'
+                  }`}
+                >
+                  {statusInfo.text}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = activeWebSite;
+                    const now = Date.now();
+                    setNowMs(now);
+                    const cleaned = removeUnlockedPaidApp(userId, target.id);
+                    setUnlockedApps(cleaned);
+                    closeWebView();
+                    if (
+                      isAppProtected(target) &&
+                      isAppBadgeUnlockedForUser(target, now) &&
+                      !(isOwner && !currentUserAccess)
+                    ) {
+                      setLocalAlert(null);
+                      setUnlockTargetSite(target);
+                      setUnlockPin('');
+                      setUnlockError(null);
+                      setUnlockSuccessAnim(false);
+                      setClaimingDevice(false);
+                      setPinShakeAnim(false);
+                    } else {
+                      setLocalAlert(`Logged out of ${target.name} — app locked.`);
+                    }
+                  }}
+                  className="min-h-[34px] px-3 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-[11.5px] font-semibold text-red-400 inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Logout</span>
+                </button>
+              </div>
+            );
+          })()}
+
           {webLoading && (
             <div className="h-[2px] w-full bg-slate-800 overflow-hidden shrink-0">
               <div className="h-full w-1/2 bg-violet-500 animate-pulse" />

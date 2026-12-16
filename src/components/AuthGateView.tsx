@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AtSign, Eye, EyeOff, LayoutGrid, Loader2, Lock, Mail } from 'lucide-react';
 import {
   formatAuthError,
+  prepareNativeGoogleSignIn,
   registerWithEmail,
   signInWithEmail,
   signInWithGoogleAccount,
@@ -9,6 +10,7 @@ import {
 
 interface AuthGateViewProps {
   onSuccessDisplayName?: (name: string) => void;
+  initialError?: string | null;
 }
 
 const GoogleGIcon: React.FC = () => (
@@ -32,14 +34,27 @@ const GoogleGIcon: React.FC = () => (
   </svg>
 );
 
-export const AuthGateView: React.FC<AuthGateViewProps> = ({ onSuccessDisplayName }) => {
+export const AuthGateView: React.FC<AuthGateViewProps> = ({
+  onSuccessDisplayName,
+  initialError = null,
+}) => {
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [handleInput, setHandleInput] = useState('');
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loadingAction, setLoadingAction] = useState<'email' | 'google' | null>(null);
-  const [errorText, setErrorText] = useState<string | null>(null);
+  const [errorText, setErrorText] = useState<string | null>(initialError);
+
+  useEffect(() => {
+    prepareNativeGoogleSignIn();
+  }, []);
+
+  useEffect(() => {
+    if (initialError) {
+      setErrorText(initialError);
+    }
+  }, [initialError]);
 
   const isSignUp = mode === 'signup';
 

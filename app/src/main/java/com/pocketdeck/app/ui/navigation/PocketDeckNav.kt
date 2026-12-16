@@ -306,9 +306,16 @@ fun PocketDeckNavHost(
                             liveLoadFailed = false
                             isLiveShellReady = true
                         },
-                        onOpenExternalSite = { siteName, siteUrl ->
+                        onOpenExternalSite = { appId, siteName, siteUrl, expiresAtMs, isPaid ->
                             if (isDeviceOnline(context)) {
-                                ExternalWebViewActivity.launch(context, siteName, siteUrl)
+                                ExternalWebViewActivity.launch(
+                                    context = context,
+                                    title = siteName,
+                                    url = siteUrl,
+                                    expiresAtMs = expiresAtMs,
+                                    isPaid = isPaid,
+                                    appId = appId
+                                )
                             } else {
                                 isOnline = false
                             }

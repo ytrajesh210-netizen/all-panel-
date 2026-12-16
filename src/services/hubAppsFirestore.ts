@@ -301,6 +301,7 @@ export function subscribeToHubApps(
         if (!target) {
           target = {
             docId: docGrant.docId,
+            allDocIds: docGrant.docId ? [docGrant.docId] : [],
             username: uname,
             expiresAt: docGrant.expiresAt,
             durationUnit: docGrant.durationUnit,
@@ -312,6 +313,9 @@ export function subscribeToHubApps(
           };
           userAccessGrants[uname] = target;
         } else {
+          if (docGrant.docId && target.allDocIds && !target.allDocIds.includes(docGrant.docId)) {
+            target.allDocIds.push(docGrant.docId);
+          }
           if (!isDedicatedDoc && docGrant.docId) {
             target.docId = docGrant.docId;
           }
@@ -717,6 +721,11 @@ export async function revokeUserAccessFromCloud(
 
   const docIds = new Set<string>([legacyDocId]);
   if (grant?.docId) docIds.add(grant.docId);
+  if (grant?.allDocIds) {
+    for (const dId of grant.allDocIds) {
+      if (dId) docIds.add(dId);
+    }
+  }
   if (grant?.appGrants) {
     for (const entry of Object.values(grant.appGrants)) {
       if (entry.docId) docIds.add(entry.docId);

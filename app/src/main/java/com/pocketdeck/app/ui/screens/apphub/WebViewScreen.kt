@@ -2,9 +2,11 @@ package com.pocketdeck.app.ui.screens.apphub
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
@@ -21,6 +23,7 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -53,14 +56,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.android.gms.auth.api.signin.GoogleSignInClient
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.tasks.Task
 import org.json.JSONObject
 import java.security.MessageDigest
 
@@ -97,19 +107,51 @@ private fun Context.getAppSha1(): String {
 
 private class MexiJsBridge(
     private val mainHandler: Handler,
-    private val onOpenSite: (String, String) -> Unit,
-    private val onCloseShell: () -> Unit,
-    private val onStartGoogleSignIn: (String) -> Unit
+    private val onOpenSite: (String, String, String, Long, Boolean) -> Unit,
+    private val onCloseExternal: () -> Unit,
+    private val onLogoutAllApps: () -> Unit,
+    private val onStartGoogleSignIn: (String) -> Unit,
+    private val onPrepareGoogleSignIn: (String) -> Unit
 ) {
     @JavascriptInterface
     fun openWebsite(name: String, url: String) {
         if (url.isBlank()) return
-        mainHandler.post { onOpenSite(name.ifBlank { url }, url) }
+        mainHandler.post { onOpenSite("", name.ifBlank { url }, url, -1L, false) }
+    }
+
+    @JavascriptInterface
+    fun openWebsiteWithExpiry(appId: String, name: String, url: String, expiresAtMs: Double) {
+        if (url.isBlank()) return
+        val exp = if (expiresAtMs.isFinite()) expiresAtMs.toLong() else -1L
+        mainHandler.post { onOpenSite(appId, name.ifBlank { appId.ifBlank { url } }, url, exp, false) }
+    }
+
+    @JavascriptInterface
+    fun openWebsiteWithExpiry(
+        appId: String,
+        name: String,
+        url: String,
+        expiresAtMs: Double,
+        isPaid: Boolean
+    ) {
+        if (url.isBlank()) return
+        val exp = if (expiresAtMs.isFinite()) expiresAtMs.toLong() else -1L
+        mainHandler.post { onOpenSite(appId, name.ifBlank { appId.ifBlank { url } }, url, exp, isPaid) }
+    }
+
+    @JavascriptInterface
+    fun closeExternalWebView() {
+        mainHandler.post { onCloseExternal() }
+    }
+
+    @JavascriptInterface
+    fun logoutAllApps() {
+        mainHandler.post { onLogoutAllApps() }
     }
 
     @JavascriptInterface
     fun closeLiveShell() {
-        mainHandler.post { onCloseShell() }
+        mainHandler.post { onCloseExternal() }
     }
 
     @JavascriptInterface
@@ -118,9 +160,14 @@ private class MexiJsBridge(
     }
 
     @JavascriptInterface
+    fun prepareGoogleSignIn(webClientId: String) {
+        mainHandler.post { onPrepareGoogleSignIn(webClientId) }
+    }
+
+    @JavascriptInterface
     fun openExternalUrl(url: String) {
         if (url.isBlank()) return
-        mainHandler.post { onOpenSite("External", url) }
+        mainHandler.post { onOpenSite("", "External", url, -1L, false) }
     }
 }
 
@@ -134,14 +181,34 @@ fun WebViewScreen(
     isLiveShell: Boolean = false,
     isVisible: Boolean = true,
     onPageReady: (() -> Unit)? = null,
-    onOpenExternalSite: ((name: String, url: String) -> Unit)? = null
+    onOpenExternalSite: ((appId: String, name: String, url: String, expiresAtMs: Long, isPaid: Boolean) -> Unit)? = null
 ) {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    val focusManager = LocalFocusManager.current
     var loadProgress by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(true) }
     var canWebViewGoBack by remember { mutableStateOf(false) }
     var hasReportedReady by remember { mutableStateOf(false) }
+    var cachedGoogleClient by remember { mutableStateOf<GoogleSignInClient?>(null) }
+    var cachedClientId by remember { mutableStateOf<String?>(null) }
+    var preSignOutTask by remember { mutableStateOf<Task<Void>?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val composeContext = LocalContext.current
+
+    val getOrCreateGoogleClient: (Activity, String) -> GoogleSignInClient = { activity, clientId ->
+        val existing = cachedGoogleClient
+        if (existing != null && cachedClientId == clientId) {
+            existing
+        } else {
+            val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                .requestIdToken(clientId)
+                .requestEmail()
+                .build()
+            GoogleSignIn.getClient(activity, gso).also { created ->
+                cachedGoogleClient = created
+                cachedClientId = clientId
+            }
+        }
+    }
 
     val dispatchGoogleAuthResult: (String?, String?) -> Unit = { idToken, errorMsg ->
         val tokenLiteral = if (idToken != null) JSONObject.quote(idToken) else "null"
@@ -165,6 +232,11 @@ fun WebViewScreen(
                 dispatchGoogleAuthResult(null, "missing_id_token")
             }
         } catch (e: ApiException) {
+            if (e.statusCode == 12501 || result.resultCode == Activity.RESULT_CANCELED) {
+                cachedGoogleClient?.let { client ->
+                    preSignOutTask = client.signOut()
+                }
+            }
             val sha1 = webViewRef?.context?.getAppSha1() ?: "unknown"
             dispatchGoogleAuthResult(
                 null,
@@ -179,6 +251,18 @@ fun WebViewScreen(
         }
     }
 
+    val prepareGoogleSignIn: (String) -> Unit = { rawClientId ->
+        val clientId = rawClientId.trim()
+        val activity = webViewRef?.context?.findActivity()
+        if (clientId.isNotEmpty() && activity != null) {
+            val googleClient = getOrCreateGoogleClient(activity, clientId)
+            val currentTask = preSignOutTask
+            if (currentTask == null || currentTask.isComplete) {
+                preSignOutTask = googleClient.signOut()
+            }
+        }
+    }
+
     val launchGoogleSignIn: (String) -> Unit = { rawClientId ->
         val clientId = rawClientId.trim()
         val activity = webViewRef?.context?.findActivity()
@@ -187,13 +271,19 @@ fun WebViewScreen(
         } else if (activity == null) {
             dispatchGoogleAuthResult(null, "no_activity_context")
         } else {
-            val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-                .requestIdToken(clientId)
-                .requestEmail()
-                .build()
-            val googleClient = GoogleSignIn.getClient(activity, gso)
-            googleClient.signOut().addOnCompleteListener(activity) {
+            val googleClient = getOrCreateGoogleClient(activity, clientId)
+            val pendingTask = preSignOutTask
+            preSignOutTask = null
+            if (pendingTask != null && pendingTask.isComplete) {
                 googleSignInLauncher.launch(googleClient.signInIntent)
+            } else if (pendingTask != null) {
+                pendingTask.addOnCompleteListener(activity) {
+                    googleSignInLauncher.launch(googleClient.signInIntent)
+                }
+            } else {
+                googleClient.signOut().addOnCompleteListener(activity) {
+                    googleSignInLauncher.launch(googleClient.signInIntent)
+                }
             }
         }
     }
@@ -211,12 +301,56 @@ fun WebViewScreen(
         handleBackNavigation()
     }
 
+    DisposableEffect(lifecycleOwner, isLiveShell, composeContext) {
+        val appLogoutReceiver = if (isLiveShell) {
+            object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    if (intent?.action == ExternalWebViewActivity.ACTION_APP_LOGOUT) {
+                        val appId = intent.getStringExtra(ExternalWebViewActivity.EXTRA_APP_ID).orEmpty()
+                        if (appId.isNotBlank()) {
+                            webViewRef?.evaluateJavascript(
+                                "window.__mexiLockApp && window.__mexiLockApp(${JSONObject.quote(appId)});",
+                                null
+                            )
+                        }
+                    }
+                }
+            }.also { receiver ->
+                ContextCompat.registerReceiver(
+                    composeContext,
+                    receiver,
+                    IntentFilter(ExternalWebViewActivity.ACTION_APP_LOGOUT),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+            }
+        } else {
+            null
+        }
+
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && isLiveShell) {
+                webViewRef?.evaluateJavascript(
+                    "window.__mexiSyncNow && window.__mexiSyncNow();",
+                    null
+                )
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (appLogoutReceiver != null) {
+                runCatching { composeContext.unregisterReceiver(appLogoutReceiver) }
+            }
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             webViewRef?.let { view ->
                 (view.parent as? ViewGroup)?.let { parent ->
                     ViewCompat.setOnApplyWindowInsetsListener(parent, null)
                 }
+                ViewCompat.setOnApplyWindowInsetsListener(view, null)
                 view.destroy()
             }
         }
@@ -265,7 +399,6 @@ fun WebViewScreen(
                     descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
                     setOnTouchListener { view, event ->
                         if (event.action == MotionEvent.ACTION_DOWN) {
-                            focusManager.clearFocus()
                             if (!view.isFocusable) {
                                 view.isFocusable = true
                             }
@@ -273,7 +406,7 @@ fun WebViewScreen(
                                 view.isFocusableInTouchMode = true
                             }
                             if (!view.hasFocus()) {
-                                view.requestFocusFromTouch()
+                                view.requestFocus()
                             }
                         }
                         false
@@ -304,7 +437,7 @@ fun WebViewScreen(
                         addJavascriptInterface(
                             MexiJsBridge(
                                 mainHandler = Handler(Looper.getMainLooper()),
-                                onOpenSite = { siteName, siteUrl ->
+                                onOpenSite = { appId, siteName, siteUrl, expiresAtMs, isPaid ->
                                     if (siteName == "External") {
                                         runCatching {
                                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(siteUrl)).apply {
@@ -334,11 +467,59 @@ fun WebViewScreen(
                                             }
                                         }
                                     } else {
-                                        onOpenExternalSite?.invoke(siteName, siteUrl)
+                                        onOpenExternalSite?.invoke(appId, siteName, siteUrl, expiresAtMs, isPaid)
                                     }
                                 },
-                                onCloseShell = onClose,
-                                onStartGoogleSignIn = launchGoogleSignIn
+                                onCloseExternal = {
+                                    ctx.sendBroadcast(
+                                        Intent(ExternalWebViewActivity.ACTION_FORCE_CLOSE).apply {
+                                            setPackage(ctx.packageName)
+                                        }
+                                    )
+                                },
+                                onLogoutAllApps = {
+                                    val prefs = ctx.getSharedPreferences(
+                                        ExternalWebViewActivity.PREFS_SESSIONS,
+                                        Context.MODE_PRIVATE
+                                    )
+                                    val nextGen = prefs.getLong(ExternalWebViewActivity.KEY_LOGOUT_GEN, 0L) + 1L
+                                    prefs.edit().putLong(ExternalWebViewActivity.KEY_LOGOUT_GEN, nextGen).apply()
+
+                                    ctx.sendBroadcast(
+                                        Intent(ExternalWebViewActivity.ACTION_FORCE_CLOSE).apply {
+                                            setPackage(ctx.packageName)
+                                            putExtra(ExternalWebViewActivity.EXTRA_CLEAR_SESSION, true)
+                                        }
+                                    )
+
+                                    runCatching {
+                                        val cm = CookieManager.getInstance()
+                                        cm.removeAllCookies(null)
+                                        cm.flush()
+                                    }
+
+                                    val shellOrigin = runCatching {
+                                        val u = Uri.parse(currentWebView.url ?: initialUrl)
+                                        val scheme = u.scheme ?: ""
+                                        val host = u.host ?: ""
+                                        if (scheme.isNotBlank() && host.isNotBlank()) "$scheme://$host" else ""
+                                    }.getOrDefault("")
+
+                                    runCatching {
+                                        val ws = WebStorage.getInstance()
+                                        ws.getOrigins { origins ->
+                                            origins?.keys?.forEach { originKey ->
+                                                val cleanOrigin = originKey.trimEnd('/')
+                                                if (shellOrigin.isBlank() || !cleanOrigin.equals(shellOrigin, ignoreCase = true)) {
+                                                    ws.deleteOrigin(originKey)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    runCatching { currentWebView.clearCache(true) }
+                                },
+                                onStartGoogleSignIn = launchGoogleSignIn,
+                                onPrepareGoogleSignIn = prepareGoogleSignIn
                             ),
                             "MexiNative"
                         )
@@ -432,6 +613,11 @@ fun WebViewScreen(
                     loadUrl(initialUrl)
                 }
                 container.addView(webView)
+                ViewCompat.setOnApplyWindowInsetsListener(webView) { _, insets ->
+                    WindowInsetsCompat.Builder(insets)
+                        .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+                        .build()
+                }
                 if (isLiveShell) {
                     var lastImeDp = -1
                     ViewCompat.setOnApplyWindowInsetsListener(container) { v, insets ->
@@ -449,7 +635,9 @@ fun WebViewScreen(
                                 )
                             }
                         }
-                        insets
+                        WindowInsetsCompat.Builder(insets)
+                            .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+                            .build()
                     }
                 }
                 webViewRef = webView

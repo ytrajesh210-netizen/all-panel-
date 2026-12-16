@@ -152,6 +152,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [savingAccessUser, setSavingAccessUser] = useState<string | null>(null);
   const [togglingPinId, setTogglingPinId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [timerEpoch, setTimerEpoch] = useState(0);
   const [whatsappInput, setWhatsappInput] = useState(
     () => visibility.supportWhatsappNumber || ''
   );
@@ -185,18 +186,35 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
   useEffect(() => {
     const now = Date.now();
-    const hasShortActiveGrant = Object.values(userAccessGrants).some((g) => {
+    const activeExpiries: number[] = [];
+    for (const g of Object.values(userAccessGrants)) {
       const entries = g.appGrants ? Object.values(g.appGrants) : [g];
-      return entries.some(
-        (entry) => !isLifetimeGrant(entry) && entry.expiresAt > now && entry.expiresAt - now <= 86_400_000
-      );
-    });
-    if (!hasShortActiveGrant) return;
-    const timer = window.setInterval(() => {
+      for (const entry of entries) {
+        if (!isLifetimeGrant(entry) && entry.expiresAt > now) {
+          activeExpiries.push(entry.expiresAt);
+        }
+      }
+    }
+    if (activeExpiries.length === 0) return;
+
+    const minRemainingMs = Math.max(0, Math.min(...activeExpiries) - now);
+    const exactTimeout = window.setTimeout(() => {
       setNowMs(Date.now());
-    }, 5_000);
-    return () => window.clearInterval(timer);
-  }, [userAccessGrants]);
+      setTimerEpoch((n) => n + 1);
+    }, Math.min(minRemainingMs + 40, 2_147_483_000));
+
+    const timer =
+      minRemainingMs <= 86_400_000
+        ? window.setInterval(() => {
+            setNowMs(Date.now());
+          }, 1_000)
+        : null;
+
+    return () => {
+      window.clearTimeout(exactTimeout);
+      if (timer !== null) window.clearInterval(timer);
+    };
+  }, [userAccessGrants, timerEpoch]);
 
   const handleToggleVisibility = async (
     key: 'hideFreeApps' | 'hidePaidApps',

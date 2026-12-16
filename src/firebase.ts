@@ -38,6 +38,65 @@ googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 let pendingNativeGoogleReject: ((reason?: unknown) => void) | null = null;
 
+export interface OptimisticGoogleUser {
+  uid: string;
+  email: string;
+  displayName: string;
+  emailVerified: boolean;
+}
+
+type OptimisticUserListener = (user: OptimisticGoogleUser | null) => void;
+type OptimisticErrorListener = (message: string) => void;
+
+let optimisticUserListener: OptimisticUserListener | null = null;
+let optimisticErrorListener: OptimisticErrorListener | null = null;
+
+export function subscribeGoogleOptimisticAuth(
+  onUser: OptimisticUserListener,
+  onError: OptimisticErrorListener
+): () => void {
+  optimisticUserListener = onUser;
+  optimisticErrorListener = onError;
+  return () => {
+    if (optimisticUserListener === onUser) optimisticUserListener = null;
+    if (optimisticErrorListener === onError) optimisticErrorListener = null;
+  };
+}
+
+export function prepareNativeGoogleSignIn(): void {
+  if (typeof window === 'undefined') return;
+  const webClientId = GOOGLE_WEB_CLIENT_ID.trim();
+  if (!webClientId) return;
+  window.MexiNative?.prepareGoogleSignIn?.(webClientId);
+}
+
+function decodeGoogleJwtPayload(idToken: string): OptimisticGoogleUser | null {
+  try {
+    const parts = idToken.split('.');
+    if (parts.length < 2) return null;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const binary = atob(padded);
+    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+    const json = new TextDecoder().decode(bytes);
+    const payload = JSON.parse(json) as {
+      sub?: string;
+      email?: string;
+      name?: string;
+      email_verified?: boolean;
+    };
+    if (!payload.sub || !payload.email) return null;
+    return {
+      uid: `google_${payload.sub}`,
+      email: payload.email,
+      displayName: payload.name || payload.email.split('@')[0] || 'Member',
+      emailVerified: Boolean(payload.email_verified),
+    };
+  } catch {
+    return null;
+  }
+}
+
 function requestNativeGoogleIdToken(webClientId: string): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     if (pendingNativeGoogleReject) {
@@ -103,6 +162,18 @@ export async function signInWithGoogleAccount(): Promise<User | null> {
     }
     const idToken = await requestNativeGoogleIdToken(webClientId);
     const credential = GoogleAuthProvider.credential(idToken);
+    const decoded = decodeGoogleJwtPayload(idToken);
+
+    if (decoded && optimisticUserListener) {
+      optimisticUserListener(decoded);
+      void signInWithCredential(auth, credential).catch((err) => {
+        optimisticUserListener?.(null);
+        const msg = formatAuthError(err) || 'Google Sign-In failed. Please try again.';
+        optimisticErrorListener?.(msg);
+      });
+      return null;
+    }
+
     const result = await signInWithCredential(auth, credential);
     return result.user;
   }

@@ -396,6 +396,27 @@ export function removeUnlockedPaidApp(userId: string, appId: string): Record<str
   }
 }
 
+export function clearUserUnlockedPaidApps(userId?: string): void {
+  try {
+    if (!userId) {
+      localStorage.removeItem(KEYS.UNLOCKED_PAID_APPS);
+      return;
+    }
+    const cleanUid = userId.trim();
+    const raw = localStorage.getItem(KEYS.UNLOCKED_PAID_APPS);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, Record<string, string>>;
+    if (!parsed || typeof parsed !== 'object') return;
+    if (cleanUid) {
+      delete parsed[cleanUid];
+    }
+    delete parsed.__device__;
+    localStorage.setItem(KEYS.UNLOCKED_PAID_APPS, JSON.stringify(parsed));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function loadUserPinnedApps(userId: string): string[] {
   const cleanUid = userId.trim() || 'guest';
   try {

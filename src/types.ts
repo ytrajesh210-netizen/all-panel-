@@ -37,6 +37,7 @@ export interface UserAppAccessEntry {
 
 export interface UserAccessGrant {
   docId?: string;
+  allDocIds?: string[];
   username: string;
   expiresAt: number;
   durationUnit: AccessDurationUnit;
@@ -143,12 +144,24 @@ declare global {
   interface Window {
     MexiNative?: {
       openWebsite: (name: string, url: string) => void;
+      openWebsiteWithExpiry?: (
+        appId: string,
+        name: string,
+        url: string,
+        expiresAtMs: number,
+        isPaid?: boolean
+      ) => void;
+      closeExternalWebView?: () => void;
+      logoutAllApps?: () => void;
       closeLiveShell: () => void;
       startGoogleSignIn?: (webClientId: string) => void;
+      prepareGoogleSignIn?: (webClientId: string) => void;
       openExternalUrl?: (url: string) => void;
     };
     __mexiResolveGoogleAuth?: (idToken: string | null, errorMsg: string | null) => void;
     __mexiSetImeBottom?: (bottomPx: number) => void;
+    __mexiSyncNow?: () => void;
+    __mexiLockApp?: (appId: string) => void;
   }
 }
 

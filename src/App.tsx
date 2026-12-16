@@ -11,8 +11,11 @@ import { AndroidProjectExplorer } from './components/AndroidProjectExplorer';
 import {
   auth,
   isOwnerUser,
+  OptimisticGoogleUser,
+  prepareNativeGoogleSignIn,
   resolveGoogleRedirectSignIn,
   signOutAccount,
+  subscribeGoogleOptimisticAuth,
   testFirestoreConnection,
 } from './firebase';
 import {
@@ -45,6 +48,7 @@ import {
 } from './types';
 import { loadChessWins } from './utils/chessEngine';
 import {
+  clearUserUnlockedPaidApps,
   formatRemainingAccessLabel,
   getMexiDeviceId,
   isAppPinRevoked,
@@ -108,9 +112,12 @@ export default function App() {
   const [profile, setProfile] = useState<UserProfile>(() => loadProfile());
   const [mobileCodeOpen, setMobileCodeOpen] = useState(false);
   const [authHint, setAuthHint] = useState<StoredAuthHint | null>(() => loadAuthHint());
+  const [optimisticGoogleUser, setOptimisticGoogleUser] = useState<OptimisticGoogleUser | null>(null);
+  const [authGateError, setAuthGateError] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [timerEpoch, setTimerEpoch] = useState(0);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [communityUsers, setCommunityUsers] = useState<CommunityUser[]>(
     () => initialCommunityCache.users
@@ -131,17 +138,25 @@ export default function App() {
   const isAndroidShell = typeof window !== 'undefined' && Boolean(window.MexiNative);
   const effectiveUser: User | null =
     currentUser ||
-    (!authReady && authHint
+    (optimisticGoogleUser
       ? ({
-          uid: authHint.uid,
-          email: authHint.email,
-          displayName: authHint.displayName,
-          emailVerified: authHint.emailVerified,
+          uid: optimisticGoogleUser.uid,
+          email: optimisticGoogleUser.email,
+          displayName: optimisticGoogleUser.displayName,
+          emailVerified: optimisticGoogleUser.emailVerified,
         } as User)
-      : null);
+      : !authReady && authHint
+        ? ({
+            uid: authHint.uid,
+            email: authHint.email,
+            displayName: authHint.displayName,
+            emailVerified: authHint.emailVerified,
+          } as User)
+        : null);
   const isOwner = isOwnerUser(effectiveUser);
   const myDeviceId = useMemo(() => getMexiDeviceId(), []);
   const wasTimedAccessActiveRef = useRef(false);
+  const prevHadUserAccessRef = useRef(false);
   const prevPinHashesRef = useRef<Record<string, string> | null>(null);
   const prevUserPinMapRef = useRef<Record<string, string> | null>(null);
   const claimedPinHashesRef = useRef<Set<string>>(new Set());
@@ -187,10 +202,43 @@ export default function App() {
       void resolveGoogleRedirectSignIn();
     }
 
+    const unsubscribeOptimistic = subscribeGoogleOptimisticAuth(
+      (optUser) => {
+        setOptimisticGoogleUser(optUser);
+        if (optUser) {
+          setAuthGateError(null);
+          const nextHint: StoredAuthHint = {
+            uid: optUser.uid,
+            email: optUser.email,
+            displayName: optUser.displayName,
+            emailVerified: optUser.emailVerified,
+          };
+          setAuthHint(nextHint);
+          saveAuthHint(nextHint);
+          if (optUser.displayName) {
+            setProfile((prev) => {
+              if (prev.name && prev.name !== 'Alex Rivera') return prev;
+              const next = { ...prev, name: optUser.displayName };
+              saveProfile(next);
+              return next;
+            });
+          }
+        }
+      },
+      (errMsg) => {
+        setOptimisticGoogleUser(null);
+        setAuthHint(null);
+        saveAuthHint(null);
+        setAuthGateError(errMsg);
+      }
+    );
+
     const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
       setAuthReady(true);
       if (user) {
+        setOptimisticGoogleUser(null);
+        setAuthGateError(null);
         const nextHint: StoredAuthHint = {
           uid: user.uid,
           email: user.email || '',
@@ -214,6 +262,7 @@ export default function App() {
     });
 
     return () => {
+      unsubscribeOptimistic();
       unsubscribeAuth();
     };
   }, [isAndroidShell, syncCatalogFromServer]);
@@ -221,6 +270,7 @@ export default function App() {
   useEffect(() => {
     if (!authReady) return;
     if (!currentUser) {
+      if (optimisticGoogleUser) return;
       setCloudApps([]);
       setAppPinHashes({});
       setUserAccessGrants({});
@@ -252,7 +302,7 @@ export default function App() {
     return () => {
       unsubscribeApps();
     };
-  }, [authReady, currentUser]);
+  }, [authReady, currentUser, optimisticGoogleUser]);
 
   const currentUsername = normalizeAccessUsername(effectiveUser?.email || '');
   const currentUserAccess = currentUsername ? userAccessGrants[currentUsername] || null : null;
@@ -266,6 +316,7 @@ export default function App() {
   useEffect(() => {
     if (!authReady) return;
     if (!currentUser) {
+      if (optimisticGoogleUser) return;
       setCommunityUsers([]);
       setCommunityPosts([]);
       setCommunityFollows([]);
@@ -289,7 +340,7 @@ export default function App() {
     return () => {
       unsubCommunity();
     };
-  }, [authReady, currentUser]);
+  }, [authReady, currentUser, optimisticGoogleUser]);
 
   useEffect(() => {
     if (!authReady || !currentUser) return;
@@ -316,6 +367,7 @@ export default function App() {
   useEffect(() => {
     if (!currentUser) {
       wasTimedAccessActiveRef.current = false;
+      prevHadUserAccessRef.current = false;
       prevPinHashesRef.current = null;
       prevUserPinMapRef.current = null;
       claimedPinHashesRef.current = new Set();
@@ -326,19 +378,33 @@ export default function App() {
     const entries = currentUserAccess.appGrants
       ? Object.values(currentUserAccess.appGrants)
       : [currentUserAccess];
-    const hasShortActive = entries.some(
-      (entry) => !isLifetimeGrant(entry) && entry.expiresAt > now && entry.expiresAt - now <= 86_400_000
-    );
-    if (!hasShortActive) return;
+    const activeExpiries = entries
+      .filter((entry) => !isLifetimeGrant(entry) && entry.expiresAt > now)
+      .map((entry) => entry.expiresAt);
+    if (activeExpiries.length === 0) return;
 
-    const timer = window.setInterval(() => {
+    const minRemainingMs = Math.max(0, Math.min(...activeExpiries) - now);
+    const exactTimeout = window.setTimeout(() => {
       setNowMs(Date.now());
-    }, 1_000);
-    return () => window.clearInterval(timer);
-  }, [currentUser, currentUserAccess]);
+      setTimerEpoch((n) => n + 1);
+    }, Math.min(minRemainingMs + 40, 2_147_483_000));
+
+    const timer =
+      minRemainingMs <= 86_400_000
+        ? window.setInterval(() => {
+            setNowMs(Date.now());
+          }, 1_000)
+        : null;
+
+    return () => {
+      window.clearTimeout(exactTimeout);
+      if (timer !== null) window.clearInterval(timer);
+    };
+  }, [currentUser, currentUserAccess, timerEpoch]);
 
   useEffect(() => {
     if (!currentUser || !hasCloudSnapshot || (isOwner && !currentUserAccess)) return;
+    const userExistsInGrants = Boolean(currentUserAccess);
     const hasUnlockedGrants = Boolean(
       currentUserAccess &&
         currentUserAccess.appIds.length > 0 &&
@@ -349,6 +415,7 @@ export default function App() {
           : isLifetimeGrant(currentUserAccess) || currentUserAccess.expiresAt > nowMs)
     );
     const unlockedMap = loadUnlockedPaidApps(currentUser.uid);
+    let clearedAnyUnlocked = false;
     for (const appId of Object.keys(unlockedMap)) {
       const appEntry = currentUserAccess?.appGrants?.[appId];
       const allEntry = currentUserAccess?.appGrants?.['all'];
@@ -362,14 +429,27 @@ export default function App() {
       );
       if (!coveredByGrant) {
         removeUnlockedPaidApp(currentUser.uid, appId);
+        clearedAnyUnlocked = true;
       }
     }
-    if (wasTimedAccessActiveRef.current && !hasUnlockedGrants) {
-      window.MexiNative?.closeLiveShell?.();
-      setSessionNotice('Your access time ended or was removed by admin. Returned to Apps Hub.');
+    const userRemovedByAdmin = prevHadUserAccessRef.current && !userExistsInGrants;
+    if (userRemovedByAdmin || (wasTimedAccessActiveRef.current && !hasUnlockedGrants)) {
+      if (userRemovedByAdmin) {
+        window.MexiNative?.logoutAllApps?.();
+      } else {
+        window.MexiNative?.closeExternalWebView?.();
+      }
+      setSessionNotice(
+        userRemovedByAdmin
+          ? 'Your access was removed by admin. All paid apps are now locked.'
+          : 'Your access time ended or was removed by admin. Returned to Apps Hub.'
+      );
       setActiveTab('app_hub');
+    } else if (clearedAnyUnlocked && !hasUnlockedGrants) {
+      window.MexiNative?.closeExternalWebView?.();
     }
     wasTimedAccessActiveRef.current = hasUnlockedGrants;
+    prevHadUserAccessRef.current = userExistsInGrants;
   }, [currentUser, currentUserAccess, hasCloudSnapshot, isOwner, nowMs]);
 
   useEffect(() => {
@@ -401,7 +481,7 @@ export default function App() {
       ([k, v]) => isAppPinRevoked(v) && prevPinMap[k] !== v
     );
     if (invalidated || anyNewlyRevoked) {
-      window.MexiNative?.closeLiveShell?.();
+      window.MexiNative?.closeExternalWebView?.();
       setSessionNotice('Passcode deleted or updated by admin. Returned to Apps Hub.');
       setActiveTab('app_hub');
     }
@@ -454,7 +534,7 @@ export default function App() {
     prevPinHashesRef.current = appPinHashes;
 
     if (revokedForUser) {
-      window.MexiNative?.closeLiveShell?.();
+      window.MexiNative?.closeExternalWebView?.();
       setSessionNotice('Passcode deleted or updated by admin. Returned to Apps Hub.');
       setActiveTab('app_hub');
     }
@@ -507,11 +587,11 @@ export default function App() {
     }
 
     if (kickedOtherDevice) {
-      window.MexiNative?.closeLiveShell?.();
+      window.MexiNative?.closeExternalWebView?.();
       setSessionNotice('This passcode is locked to another device. Returned to Apps Hub.');
       setActiveTab('app_hub');
     } else if (kickedReset) {
-      window.MexiNative?.closeLiveShell?.();
+      window.MexiNative?.closeExternalWebView?.();
       setSessionNotice('Device lock reset by admin. Enter passcode again to unlock.');
       setActiveTab('app_hub');
     }
@@ -672,14 +752,37 @@ export default function App() {
         `${Math.max(0, Math.round(bottomPx))}px`
       );
     };
+    window.__mexiSyncNow = () => {
+      setNowMs(Date.now());
+      window.dispatchEvent(new CustomEvent('mexi:shell-resume'));
+    };
+    window.__mexiLockApp = (appId: string) => {
+      const uid = auth.currentUser?.uid || '';
+      if (uid && appId) {
+        removeUnlockedPaidApp(uid, appId);
+      }
+      setNowMs(Date.now());
+      window.dispatchEvent(new CustomEvent('mexi:lock-app', { detail: { appId } }));
+    };
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        setNowMs(Date.now());
+      }
+    };
     const timer = window.setTimeout(syncViewportHeight, 150);
     window.addEventListener('resize', syncViewportHeight);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     window.visualViewport?.addEventListener('resize', syncViewportHeight);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener('resize', syncViewportHeight);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.visualViewport?.removeEventListener('resize', syncViewportHeight);
       delete window.__mexiSetImeBottom;
+      delete window.__mexiSyncNow;
+      delete window.__mexiLockApp;
     };
   }, []);
 
@@ -744,9 +847,14 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    clearUserUnlockedPaidApps(effectiveUser?.uid);
+    window.MexiNative?.logoutAllApps?.();
+    setOptimisticGoogleUser(null);
+    setAuthGateError(null);
     setAuthHint(null);
     saveAuthHint(null);
     await signOutAccount();
+    prepareNativeGoogleSignIn();
     setActiveTab('home');
   };
 
@@ -862,7 +970,12 @@ export default function App() {
   }
 
   if (!effectiveUser) {
-    return <AuthGateView onSuccessDisplayName={handleAuthDisplayName} />;
+    return (
+      <AuthGateView
+        onSuccessDisplayName={handleAuthDisplayName}
+        initialError={authGateError}
+      />
+    );
   }
 
   const activeUser = effectiveUser;
