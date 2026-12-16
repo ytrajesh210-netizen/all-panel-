@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { Code2, Gamepad2, Home, LayoutGrid, MessageSquareMore, UserRound, X } from 'lucide-react';
+import { Code2, Gamepad2, Home, LayoutGrid, MessageSquareMore, RefreshCw, UserRound, WifiOff, X } from 'lucide-react';
 import { AppHubView } from './components/AppHubView';
 import { AiChatView } from './components/AiChatView';
 import { AuthGateView } from './components/AuthGateView';
@@ -84,6 +84,9 @@ const TABS: Array<{
 ];
 
 export default function App() {
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const [activeTab, setActiveTab] = useState<TabKey>('home');
   const [initialCloudCache] = useState(() => loadCloudHubSnapshotCache());
   const [initialCommunityCache] = useState(() => loadCommunitySnapshotCache());
@@ -680,6 +683,19 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    const updateOnline = () => {
+      setIsOnline(typeof navigator !== 'undefined' ? navigator.onLine : true);
+    };
+    updateOnline();
+    window.addEventListener('online', updateOnline);
+    window.addEventListener('offline', updateOnline);
+    return () => {
+      window.removeEventListener('online', updateOnline);
+      window.removeEventListener('offline', updateOnline);
+    };
+  }, []);
+
   const handleAddWebsite = (name: string, rawUrl: string, tier: AppTier) => {
     const url = normalizeWebsiteUrl(rawUrl);
     const accentColor = WEBSITE_ACCENT_PALETTE[localWebsites.length % WEBSITE_ACCENT_PALETTE.length];
@@ -812,6 +828,38 @@ export default function App() {
       throw err;
     }
   };
+
+  if (!isOnline) {
+    return (
+      <div
+        className="w-full min-h-[var(--app-vh,100svh)] h-[var(--app-vh,100svh)] bg-[#0A0C10] text-white flex flex-col items-center justify-center px-7 text-center"
+        style={{
+          paddingTop: 'env(safe-area-inset-top)',
+          paddingBottom: 'env(safe-area-inset-bottom)',
+        }}
+      >
+        <div className="w-[76px] h-[76px] rounded-full bg-[#141824] flex items-center justify-center mb-5">
+          <WifiOff className="w-8 h-8 text-red-400" />
+        </div>
+        <h1 className="text-xl font-bold tracking-tight">You&apos;re Offline</h1>
+        <p className="mt-2 text-sm text-slate-400 max-w-[300px] leading-relaxed">
+          No internet connection detected. Turn on Wi-Fi or mobile data to use Mexi.
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            if (typeof navigator !== 'undefined' && navigator.onLine) {
+              setIsOnline(true);
+            }
+          }}
+          className="mt-6 min-h-[48px] px-6 rounded-xl bg-[#5458F7] hover:bg-[#494DE8] text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
+        >
+          <RefreshCw className="w-4 h-4" />
+          Try Again
+        </button>
+      </div>
+    );
+  }
 
   if (!effectiveUser) {
     return <AuthGateView onSuccessDisplayName={handleAuthDisplayName} />;

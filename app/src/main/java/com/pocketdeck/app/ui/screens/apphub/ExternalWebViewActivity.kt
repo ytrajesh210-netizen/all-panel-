@@ -8,8 +8,16 @@ import android.graphics.Color
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -17,12 +25,16 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
@@ -101,6 +113,16 @@ private class SwipeBackFrameLayout(
 class ExternalWebViewActivity : ComponentActivity() {
 
     private var webView: WebView? = null
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var pageLoadFailed = false
+
+    private fun checkOnline(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -157,11 +179,110 @@ class ExternalWebViewActivity : ComponentActivity() {
             }
         }
 
+        val retryBtn = Button(this).apply {
+            text = "Try Again"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#5458F7"))
+                cornerRadius = 14f * density
+            }
+            val pH = (20 * density).toInt()
+            val pV = (10 * density).toInt()
+            setPadding(pH, pV, pH, pV)
+        }
+
+        val offlineOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#0A0C10"))
+            val hPad = (28 * density).toInt()
+            setPadding(hPad, hPad, hPad, hPad)
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            visibility = if (checkOnline()) View.GONE else View.VISIBLE
+
+            val titleView = TextView(context).apply {
+                text = "You're Offline"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+                gravity = Gravity.CENTER
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            }
+            val descView = TextView(context).apply {
+                text = "No internet connection detected. Turn on Wi-Fi or mobile data to continue."
+                setTextColor(Color.parseColor("#94A3B8"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                gravity = Gravity.CENTER
+                setPadding(0, (10 * density).toInt(), 0, (22 * density).toInt())
+            }
+            val btnRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            val backBtn = Button(context).apply {
+                text = "Back"
+                isAllCaps = false
+                setTextColor(Color.parseColor("#CBD5E1"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#171E2E"))
+                    cornerRadius = 14f * density
+                }
+                val pH = (18 * density).toInt()
+                val pV = (10 * density).toInt()
+                setPadding(pH, pV, pH, pV)
+                setOnClickListener { finish() }
+            }
+            val spacer = View(context).apply {
+                layoutParams = LinearLayout.LayoutParams((10 * density).toInt(), 1)
+            }
+            btnRow.addView(retryBtn)
+            btnRow.addView(spacer)
+            btnRow.addView(backBtn)
+
+            addView(titleView)
+            addView(descView)
+            addView(btnRow)
+        }
+
+        val syncOfflineUi: (Boolean) -> Unit = { online ->
+            val blocked = !online || pageLoadFailed
+            offlineOverlay.visibility = if (blocked) View.VISIBLE else View.GONE
+            webView?.visibility = if (blocked) View.GONE else View.VISIBLE
+            if (blocked) {
+                progressBar.visibility = View.GONE
+            }
+        }
+
+        val retryAction = {
+            if (checkOnline()) {
+                pageLoadFailed = false
+                syncOfflineUi(true)
+                val current = webView
+                if (current != null) {
+                    if (current.url.isNullOrBlank()) {
+                        current.loadUrl(initialUrl)
+                    } else {
+                        current.reload()
+                    }
+                }
+            } else {
+                syncOfflineUi(false)
+            }
+        }
+
+        retryBtn.setOnClickListener { retryAction() }
+
         val web = WebView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
+            visibility = if (checkOnline()) View.VISIBLE else View.GONE
             isFocusable = true
             isFocusableInTouchMode = true
             descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
@@ -235,6 +356,18 @@ class ExternalWebViewActivity : ComponentActivity() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     progressBar.visibility = View.GONE
                 }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?
+                ) {
+                    super.onReceivedError(view, request, error)
+                    if (request?.isForMainFrame == true) {
+                        pageLoadFailed = true
+                        syncOfflineUi(checkOnline())
+                    }
+                }
             }
 
             webChromeClient = object : WebChromeClient() {
@@ -244,12 +377,15 @@ class ExternalWebViewActivity : ComponentActivity() {
                 }
             }
 
-            loadUrl(initialUrl)
+            if (checkOnline()) {
+                loadUrl(initialUrl)
+            }
         }
 
         webView = web
         rootLayout.addView(web)
         rootLayout.addView(progressBar)
+        rootLayout.addView(offlineOverlay)
 
         ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { view, windowInsets ->
             val sysInsets = windowInsets.getInsets(
@@ -265,6 +401,52 @@ class ExternalWebViewActivity : ComponentActivity() {
 
         setContentView(rootLayout)
 
+        val mainHandler = Handler(Looper.getMainLooper())
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        connectivityManager = cm
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                mainHandler.post {
+                    if (pageLoadFailed || webView?.url.isNullOrBlank()) {
+                        retryAction()
+                    } else {
+                        syncOfflineUi(true)
+                    }
+                }
+            }
+
+            override fun onLost(network: Network) {
+                mainHandler.post {
+                    syncOfflineUi(checkOnline())
+                }
+            }
+
+            override fun onCapabilitiesChanged(
+                network: Network,
+                networkCapabilities: NetworkCapabilities
+            ) {
+                mainHandler.post {
+                    val online = networkCapabilities.hasCapability(
+                        NetworkCapabilities.NET_CAPABILITY_INTERNET
+                    )
+                    if (online && (pageLoadFailed || webView?.url.isNullOrBlank())) {
+                        retryAction()
+                    } else {
+                        syncOfflineUi(online)
+                    }
+                }
+            }
+        }
+        networkCallback = callback
+        if (cm != null) {
+            runCatching {
+                val req = NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build()
+                cm.registerNetworkCallback(req, callback)
+            }
+        }
+
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 handleBackNavigation()
@@ -274,7 +456,7 @@ class ExternalWebViewActivity : ComponentActivity() {
 
     private fun handleBackNavigation() {
         val web = webView
-        if (web != null && web.canGoBack()) {
+        if (web != null && web.visibility == View.VISIBLE && web.canGoBack()) {
             web.goBack()
         } else {
             finish()
@@ -282,6 +464,14 @@ class ExternalWebViewActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        val cm = connectivityManager
+        val cb = networkCallback
+        if (cm != null && cb != null) {
+            runCatching { cm.unregisterNetworkCallback(cb) }
+        }
+        networkCallback = null
+        connectivityManager = null
+
         webView?.let { web ->
             ViewCompat.setOnApplyWindowInsetsListener(web, null)
             (web.parent as? ViewGroup)?.removeView(web)
