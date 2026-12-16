@@ -14,6 +14,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -285,6 +286,9 @@ class ExternalWebViewActivity : ComponentActivity() {
             visibility = if (checkOnline()) View.VISIBLE else View.GONE
             isFocusable = true
             isFocusableInTouchMode = true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                defaultFocusHighlightEnabled = false
+            }
             descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             setBackgroundColor(Color.WHITE)
             setOnTouchListener { view, event ->

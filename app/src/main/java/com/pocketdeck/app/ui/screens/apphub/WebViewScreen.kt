@@ -246,6 +246,9 @@ fun WebViewScreen(
                     visibility = if (isVisible) View.VISIBLE else View.GONE
                     isFocusable = false
                     isFocusableInTouchMode = false
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        defaultFocusHighlightEnabled = false
+                    }
                     descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
                 }
                 val webView = WebView(ctx).apply {
@@ -256,6 +259,9 @@ fun WebViewScreen(
                     visibility = if (isVisible) View.VISIBLE else View.GONE
                     isFocusable = isVisible
                     isFocusableInTouchMode = isVisible
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        defaultFocusHighlightEnabled = false
+                    }
                     descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
                     setOnTouchListener { view, event ->
                         if (event.action == MotionEvent.ACTION_DOWN) {
