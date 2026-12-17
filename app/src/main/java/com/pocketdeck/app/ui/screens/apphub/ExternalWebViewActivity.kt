@@ -20,7 +20,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -28,6 +27,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -128,11 +128,34 @@ class ExternalWebViewActivity : ComponentActivity() {
     private var currentAppId: String = ""
     private var initialTargetUrl: String = ""
     private var needsInitialLogoutCleanup: Boolean = false
+    private var inAppLogoutTriggered: Boolean = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private var expiryRunnable: Runnable? = null
-    private var statusTickRunnable: Runnable? = null
-    private var statusBadgeView: TextView? = null
     private var forceCloseReceiver: BroadcastReceiver? = null
+
+    private inner class MexiPaidBridge {
+        @JavascriptInterface
+        fun onInAppLogout() {
+            mainHandler.post {
+                if (inAppLogoutTriggered || isFinishing || isDestroyed) return@post
+                inAppLogoutTriggered = true
+                mainHandler.postDelayed({
+                    if (!isFinishing && !isDestroyed) {
+                        clearExternalAppDataNow(initialTargetUrl)
+                        if (currentAppId.isNotBlank()) {
+                            sendBroadcast(
+                                Intent(ACTION_APP_LOGOUT).apply {
+                                    setPackage(packageName)
+                                    putExtra(EXTRA_APP_ID, currentAppId)
+                                }
+                            )
+                        }
+                        finish()
+                    }
+                }, 120L)
+            }
+        }
+    }
 
     private fun checkOnline(): Boolean {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
@@ -141,71 +164,280 @@ class ExternalWebViewActivity : ComponentActivity() {
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    private fun formatPaidStatusLabel(): String {
-        val exp = expiresAtMs
-        if (exp < 0L) {
-            return "Account Active · Lifetime"
-        }
-        val diffMs = exp - System.currentTimeMillis()
-        if (diffMs <= 0L) {
-            return "Access Expired"
-        }
-        if (diffMs < 60_000L) {
-            val secs = ((diffMs + 999L) / 1000L).coerceAtLeast(1L)
-            return "Account Active · ${secs}s remaining"
-        }
-        if (diffMs < 3_600_000L) {
-            val mins = ((diffMs + 59_999L) / 60_000L).coerceAtLeast(1L)
-            return "Account Active · $mins ${if (mins == 1L) "minute" else "minutes"} remaining"
-        }
-        if (diffMs < 86_400_000L) {
-            val hrs = ((diffMs + 3_599_999L) / 3_600_000L).coerceAtLeast(1L)
-            return "Account Active · $hrs ${if (hrs == 1L) "hour" else "hours"} remaining"
-        }
-        val days = ((diffMs + 86_399_999L) / 86_400_000L).coerceAtLeast(1L)
-        return "Account Active · $days ${if (days == 1L) "day" else "days"} remaining"
-    }
-
-    private fun updateStatusBadgeUi() {
-        val badge = statusBadgeView ?: return
-        val label = formatPaidStatusLabel()
-        badge.text = label
-        val expired = label == "Access Expired"
-        val density = resources.displayMetrics.density
-        badge.setTextColor(Color.parseColor(if (expired) "#F87171" else "#34D399"))
-        badge.background = GradientDrawable().apply {
-            setColor(Color.parseColor(if (expired) "#2D151B" else "#113128"))
-            setStroke(
-                (1f * density).toInt().coerceAtLeast(1),
-                Color.parseColor(if (expired) "#6E2331" else "#1D634E")
-            )
-            cornerRadius = 999f * density
-        }
-    }
-
-    private fun startStatusTicker() {
-        statusTickRunnable?.let { mainHandler.removeCallbacks(it) }
-        statusTickRunnable = null
-        if (!isPaidApp || statusBadgeView == null) return
-        updateStatusBadgeUi()
-        if (expiresAtMs <= 0L) return
-
-        val runnable = object : Runnable {
-            override fun run() {
-                updateStatusBadgeUi()
-                val left = expiresAtMs - System.currentTimeMillis()
-                if (left > 0L) {
-                    val step = if (left <= 86_400_000L) 1_000L else 30_000L
-                    mainHandler.postDelayed(this, step)
+    private fun injectPaidStatusAndLogoutHook(view: WebView?) {
+        if (!isPaidApp || view == null) return
+        val expMs = expiresAtMs
+        val js = """
+            (function() {
+              try {
+                var EXP_MS = $expMs;
+                function formatStatus(exp) {
+                  if (exp < 0) return { active: true, text: 'Account Active \u00b7 Lifetime' };
+                  var diffMs = exp - Date.now();
+                  if (diffMs <= 0) return { active: false, text: 'Access Expired' };
+                  if (diffMs < 60000) {
+                    var secs = Math.max(1, Math.ceil(diffMs / 1000));
+                    return { active: true, text: 'Account Active \u00b7 ' + secs + 's remaining' };
+                  }
+                  if (diffMs < 3600000) {
+                    var mins = Math.max(1, Math.ceil(diffMs / 60000));
+                    return { active: true, text: 'Account Active \u00b7 ' + mins + ' ' + (mins === 1 ? 'minute' : 'minutes') + ' remaining' };
+                  }
+                  if (diffMs < 86400000) {
+                    var hrs = Math.max(1, Math.ceil(diffMs / 3600000));
+                    return { active: true, text: 'Account Active \u00b7 ' + hrs + ' ' + (hrs === 1 ? 'hour' : 'hours') + ' remaining' };
+                  }
+                  var days = Math.max(1, Math.ceil(diffMs / 86400000));
+                  return { active: true, text: 'Account Active \u00b7 ' + days + ' ' + (days === 1 ? 'day' : 'days') + ' remaining' };
                 }
-            }
-        }
-        statusTickRunnable = runnable
-        val left = expiresAtMs - System.currentTimeMillis()
-        if (left > 0L) {
-            val step = if (left <= 86_400_000L) 1_000L else 30_000L
-            mainHandler.postDelayed(runnable, step)
-        }
+
+                function isVisible(el) {
+                  if (!el || !el.getBoundingClientRect) return false;
+                  var rect = el.getBoundingClientRect();
+                  if (rect.width <= 0 || rect.height <= 0) return false;
+                  var st = window.getComputedStyle(el);
+                  if (!st || st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') <= 0.02) return false;
+                  return true;
+                }
+
+                function isLightBg(el) {
+                  var cur = el;
+                  while (cur && cur.nodeType === 1) {
+                    var bg = window.getComputedStyle(cur).backgroundColor;
+                    if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') {
+                      var m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+                      if (m) {
+                        var alpha = m[4] !== undefined ? parseFloat(m[4]) : 1;
+                        if (alpha > 0.15) {
+                          var lum = 0.299 * parseInt(m[1], 10) + 0.587 * parseInt(m[2], 10) + 0.114 * parseInt(m[3], 10);
+                          return lum > 140;
+                        }
+                      }
+                    }
+                    cur = cur.parentElement;
+                  }
+                  return true;
+                }
+
+                function findLogoutButtons() {
+                  var results = [];
+                  var seen = [];
+                  var re = /^(log\s*out|logout|sign\s*out|signout)$/i;
+                  var candidates = document.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"]');
+                  for (var i = 0; i < candidates.length; i++) {
+                    var el = candidates[i];
+                    if (el.id === 'mexi-paid-status-wrap' || el.closest('#mexi-paid-status-wrap')) continue;
+                    if (!isVisible(el)) continue;
+                    var txt = (el.innerText || el.textContent || el.value || '').replace(/\s+/g, ' ').trim();
+                    if (txt && txt.length <= 24 && re.test(txt)) {
+                      results.push(el);
+                      seen.push(el);
+                    }
+                  }
+                  if (results.length === 0) {
+                    var leaves = document.querySelectorAll('div, span, p');
+                    for (var j = 0; j < leaves.length; j++) {
+                      var leaf = leaves[j];
+                      if (leaf.children.length > 2 || leaf.closest('#mexi-paid-status-wrap') || !isVisible(leaf)) continue;
+                      var ltxt = (leaf.innerText || leaf.textContent || '').replace(/\s+/g, ' ').trim();
+                      if (!ltxt || ltxt.length > 24 || !re.test(ltxt)) continue;
+                      var clickable = leaf.closest('button, a, [role="button"]');
+                      if (!clickable && leaf.parentElement && window.getComputedStyle(leaf.parentElement).cursor === 'pointer') {
+                        clickable = leaf.parentElement;
+                      }
+                      if (!clickable) clickable = leaf;
+                      if (seen.indexOf(clickable) === -1 && isVisible(clickable)) {
+                        var cst = window.getComputedStyle(clickable);
+                        if (cst && (cst.cursor === 'pointer' || clickable !== leaf || clickable.tagName === 'DIV')) {
+                          results.push(clickable);
+                          seen.push(clickable);
+                        }
+                      }
+                    }
+                  }
+                  return results;
+                }
+
+                function applyBadgeTheme(pill, light, active) {
+                  if (active) {
+                    pill.style.background = light ? 'rgba(16, 185, 129, 0.11)' : 'rgba(16, 185, 129, 0.15)';
+                    pill.style.border = light ? '1px solid rgba(16, 185, 129, 0.34)' : '1px solid rgba(16, 185, 129, 0.38)';
+                    pill.style.color = light ? '#047857' : '#34D399';
+                  } else {
+                    pill.style.background = light ? 'rgba(239, 68, 68, 0.11)' : 'rgba(239, 68, 68, 0.16)';
+                    pill.style.border = light ? '1px solid rgba(239, 68, 68, 0.34)' : '1px solid rgba(239, 68, 68, 0.38)';
+                    pill.style.color = light ? '#B91C1C' : '#F87171';
+                  }
+                }
+
+                function scanAndSync() {
+                  var buttons = findLogoutButtons();
+                  for (var i = 0; i < buttons.length; i++) {
+                    var btn = buttons[i];
+                    if (!btn.dataset.mexiLogoutHooked) {
+                      btn.dataset.mexiLogoutHooked = '1';
+                      btn.addEventListener('click', function() {
+                        try {
+                          if (window.MexiPaidUi && typeof window.MexiPaidUi.onInAppLogout === 'function') {
+                            window.MexiPaidUi.onInAppLogout();
+                          }
+                        } catch (err) {}
+                      }, true);
+                    }
+                  }
+
+                  var existingWrap = document.getElementById('mexi-paid-status-wrap');
+                  var primaryBtn = null;
+                  for (var k = 0; k < buttons.length; k++) {
+                    if (!buttons[k].closest('[role="dialog"], [aria-modal="true"]')) {
+                      primaryBtn = buttons[k];
+                      break;
+                    }
+                  }
+                  if (!primaryBtn && buttons.length > 0) {
+                    primaryBtn = buttons[0];
+                  }
+
+                  if (!primaryBtn) {
+                    if (existingWrap && existingWrap.parentElement) {
+                      existingWrap.parentElement.removeChild(existingWrap);
+                    }
+                    return;
+                  }
+
+                  var insertTarget = primaryBtn;
+                  while (insertTarget.parentElement && insertTarget.parentElement !== document.body && insertTarget.parentElement !== document.documentElement) {
+                    var pStyle = window.getComputedStyle(insertTarget.parentElement);
+                    var isRowFlex = (pStyle.display === 'flex' || pStyle.display === 'inline-flex') &&
+                      (pStyle.flexDirection === 'row' || pStyle.flexDirection === 'row-reverse');
+                    if (isRowFlex || pStyle.display === 'inline' || pStyle.display === 'inline-block') {
+                      insertTarget = insertTarget.parentElement;
+                    } else {
+                      break;
+                    }
+                  }
+
+                  var parentEl = insertTarget.parentElement;
+                  if (!parentEl) return;
+
+                  var targetStyle = window.getComputedStyle(insertTarget);
+                  var isFixedTarget = targetStyle.position === 'fixed';
+
+                  var status = formatStatus(typeof window.__mexiPaidExpMs === 'number' ? window.__mexiPaidExpMs : EXP_MS);
+                  var light = isLightBg(parentEl);
+
+                  if (!existingWrap) {
+                    existingWrap = document.createElement('div');
+                    existingWrap.id = 'mexi-paid-status-wrap';
+                    var pill = document.createElement('div');
+                    pill.id = 'mexi-paid-status-pill';
+                    pill.style.display = 'inline-flex';
+                    pill.style.alignItems = 'center';
+                    pill.style.gap = '7px';
+                    pill.style.padding = '6px 14px';
+                    pill.style.borderRadius = '9999px';
+                    pill.style.fontFamily = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+                    pill.style.fontSize = '12.5px';
+                    pill.style.fontWeight = '600';
+                    pill.style.lineHeight = '1.25';
+                    pill.style.letterSpacing = '0.01em';
+                    pill.style.fontVariantNumeric = 'tabular-nums';
+                    pill.style.whiteSpace = 'nowrap';
+                    pill.style.maxWidth = '100%';
+                    pill.style.overflow = 'hidden';
+                    pill.style.textOverflow = 'ellipsis';
+                    pill.style.boxSizing = 'border-box';
+
+                    var dot = document.createElement('span');
+                    dot.style.width = '7px';
+                    dot.style.height = '7px';
+                    dot.style.borderRadius = '9999px';
+                    dot.style.background = 'currentColor';
+                    dot.style.flexShrink = '0';
+
+                    var labelSpan = document.createElement('span');
+                    labelSpan.id = 'mexi-paid-status-text';
+                    labelSpan.style.overflow = 'hidden';
+                    labelSpan.style.textOverflow = 'ellipsis';
+
+                    pill.appendChild(dot);
+                    pill.appendChild(labelSpan);
+                    existingWrap.appendChild(pill);
+                  }
+
+                  if (isFixedTarget) {
+                    var rect = insertTarget.getBoundingClientRect();
+                    existingWrap.style.position = 'fixed';
+                    existingWrap.style.left = '0';
+                    existingWrap.style.right = '0';
+                    existingWrap.style.bottom = Math.max(12, Math.round(window.innerHeight - rect.top + 10)) + 'px';
+                    existingWrap.style.zIndex = '9999';
+                    existingWrap.style.pointerEvents = 'none';
+                    existingWrap.style.margin = '0';
+                  } else {
+                    existingWrap.style.position = 'static';
+                    existingWrap.style.left = '';
+                    existingWrap.style.right = '';
+                    existingWrap.style.bottom = '';
+                    existingWrap.style.zIndex = '';
+                    existingWrap.style.pointerEvents = '';
+                    existingWrap.style.margin = '10px 0 12px 0';
+                  }
+                  existingWrap.style.display = 'flex';
+                  existingWrap.style.justifyContent = 'center';
+                  existingWrap.style.alignItems = 'center';
+                  existingWrap.style.width = '100%';
+                  existingWrap.style.padding = '0 16px';
+                  existingWrap.style.boxSizing = 'border-box';
+
+                  var pillEl = existingWrap.querySelector('#mexi-paid-status-pill');
+                  var textEl = existingWrap.querySelector('#mexi-paid-status-text');
+                  if (pillEl) applyBadgeTheme(pillEl, light, status.active);
+                  if (textEl && textEl.textContent !== status.text) {
+                    textEl.textContent = status.text;
+                  }
+
+                  if (existingWrap.parentElement !== parentEl || existingWrap.nextElementSibling !== insertTarget) {
+                    parentEl.insertBefore(existingWrap, insertTarget);
+                  }
+                }
+
+                window.__mexiPaidExpMs = EXP_MS;
+                window.__mexiPaidScan = scanAndSync;
+                scanAndSync();
+
+                if (!window.__mexiPaidInstalled) {
+                  window.__mexiPaidInstalled = true;
+                  var scheduled = false;
+                  function scheduleScan() {
+                    if (scheduled) return;
+                    scheduled = true;
+                    setTimeout(function() {
+                      scheduled = false;
+                      scanAndSync();
+                    }, 90);
+                  }
+                  var obs = new MutationObserver(function(mutations) {
+                    for (var m = 0; m < mutations.length; m++) {
+                      var t = mutations[m].target;
+                      if (t && t.nodeType === 1 && (t.id === 'mexi-paid-status-wrap' || (t.closest && t.closest('#mexi-paid-status-wrap')))) {
+                        continue;
+                      }
+                      scheduleScan();
+                      break;
+                    }
+                  });
+                  if (document.body || document.documentElement) {
+                    obs.observe(document.body || document.documentElement, { childList: true, subtree: true });
+                  }
+                  setInterval(function() {
+                    scanAndSync();
+                  }, 1000);
+                }
+              } catch (e) {}
+            })();
+        """.trimIndent()
+        view.evaluateJavascript(js, null)
     }
 
     private fun scheduleExpiryCheck(): Boolean {
@@ -432,94 +664,6 @@ class ExternalWebViewActivity : ComponentActivity() {
             setBackgroundColor(Color.parseColor("#0A0C10"))
         }
 
-        if (isPaidApp) {
-            val headerBar = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setBackgroundColor(Color.parseColor("#0B0F19"))
-                val hPad = (12 * density).toInt()
-                val vPad = (8 * density).toInt()
-                setPadding(hPad, vPad, hPad, vPad)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-            }
-
-            val badgeHolder = FrameLayout(this).apply {
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-
-            val badgeView = TextView(this).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    Gravity.START or Gravity.CENTER_VERTICAL
-                )
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                val pH = (12 * density).toInt()
-                val pV = (6 * density).toInt()
-                setPadding(pH, pV, pH, pV)
-            }
-            statusBadgeView = badgeView
-            badgeHolder.addView(badgeView)
-
-            val logoutBtn = TextView(this).apply {
-                text = "Logout"
-                gravity = Gravity.CENTER
-                setTextColor(Color.parseColor("#F87171"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                minHeight = (36 * density).toInt()
-                val pH = (14 * density).toInt()
-                val pV = (6 * density).toInt()
-                setPadding(pH, pV, pH, pV)
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#24141A"))
-                    setStroke(
-                        (1f * density).toInt().coerceAtLeast(1),
-                        Color.parseColor("#4C1D24")
-                    )
-                    cornerRadius = 10f * density
-                }
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    marginStart = (10 * density).toInt()
-                }
-                setOnClickListener {
-                    clearExternalAppDataNow(initialTargetUrl)
-                    if (currentAppId.isNotBlank()) {
-                        sendBroadcast(
-                            Intent(ACTION_APP_LOGOUT).apply {
-                                setPackage(packageName)
-                                putExtra(EXTRA_APP_ID, currentAppId)
-                            }
-                        )
-                    }
-                    finish()
-                }
-            }
-
-            headerBar.addView(badgeHolder)
-            headerBar.addView(logoutBtn)
-
-            val divider = View(this).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    (1f * density).toInt().coerceAtLeast(1)
-                )
-                setBackgroundColor(Color.parseColor("#1E293B"))
-            }
-
-            verticalHost.addView(headerBar)
-            verticalHost.addView(divider)
-            startStatusTicker()
-        }
 
         val webContainer = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -695,6 +839,10 @@ class ExternalWebViewActivity : ComponentActivity() {
                 setAcceptThirdPartyCookies(currentWebView, true)
             }
 
+            if (isPaidApp) {
+                addJavascriptInterface(MexiPaidBridge(), "MexiPaidUi")
+            }
+
             ViewCompat.setOnApplyWindowInsetsListener(this) { _, windowInsets ->
                 WindowInsetsCompat.Builder(windowInsets)
                     .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
@@ -728,8 +876,14 @@ class ExternalWebViewActivity : ComponentActivity() {
                     progressBar.visibility = View.VISIBLE
                 }
 
+                override fun onPageCommitVisible(view: WebView?, url: String?) {
+                    super.onPageCommitVisible(view, url)
+                    injectPaidStatusAndLogoutHook(view)
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     progressBar.visibility = View.GONE
+                    injectPaidStatusAndLogoutHook(view)
                 }
 
                 override fun onReceivedError(
@@ -842,16 +996,12 @@ class ExternalWebViewActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         scheduleExpiryCheck()
-        startStatusTicker()
+        injectPaidStatusAndLogoutHook(webView)
     }
 
     override fun onDestroy() {
         expiryRunnable?.let { mainHandler.removeCallbacks(it) }
         expiryRunnable = null
-
-        statusTickRunnable?.let { mainHandler.removeCallbacks(it) }
-        statusTickRunnable = null
-        statusBadgeView = null
 
         forceCloseReceiver?.let { receiver ->
             runCatching { unregisterReceiver(receiver) }

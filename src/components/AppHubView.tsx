@@ -9,7 +9,6 @@ import {
   ExternalLink,
   Lock,
   LockOpen,
-  LogOut,
   Pin,
   PinOff,
   Plus,
@@ -34,7 +33,6 @@ import {
 } from '../types';
 import {
   extractDomainLabel,
-  formatRemainingAccessLabel,
   isAppPinRevoked,
   isLifetimeGrant,
   loadUnlockedPaidApps,
@@ -602,31 +600,6 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
       return isLifetimeGrant(currentUserAccess) ? -1 : currentUserAccess.expiresAt;
     },
     [currentUserAccess, isAppProtected, isOwner]
-  );
-
-  const getAppAccountStatusLabel = useCallback(
-    (site: SavedWebsite, timestamp: number = nowMs): { active: boolean; text: string } => {
-      if (isOwner && !currentUserAccess) {
-        return { active: true, text: 'Account Active · Lifetime' };
-      }
-      if (!currentUserAccess) {
-        return { active: false, text: 'Access Expired' };
-      }
-      const entry = currentUserAccess.appGrants?.[site.id] || currentUserAccess.appGrants?.['all'];
-      const targetGrant = entry
-        ? {
-            ...currentUserAccess,
-            expiresAt: entry.expiresAt,
-            durationUnit: entry.durationUnit,
-            durationValue: entry.durationValue,
-          }
-        : currentUserAccess;
-      const status = formatRemainingAccessLabel(targetGrant, timestamp);
-      return status.active
-        ? { active: true, text: `Account Active · ${status.text}` }
-        : { active: false, text: 'Access Expired' };
-    },
-    [currentUserAccess, isOwner, nowMs]
   );
 
   const launchSiteDirect = useCallback(
@@ -1664,53 +1637,6 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
           className="fixed inset-0 z-50 bg-[#0A0C10] flex flex-col animate-mexi-reveal"
           style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}
         >
-          {isAppProtected(activeWebSite) && (() => {
-            const statusInfo = getAppAccountStatusLabel(activeWebSite, nowMs);
-            return (
-              <div className="px-3 py-1.5 bg-[#0B0F19] border-b border-slate-800/80 flex items-center justify-between gap-2 shrink-0">
-                <div
-                  className={`px-3 py-1 rounded-full border text-[11.5px] font-semibold tabular-nums truncate ${
-                    statusInfo.active
-                      ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-400'
-                      : 'bg-red-500/15 border-red-500/35 text-red-400'
-                  }`}
-                >
-                  {statusInfo.text}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = activeWebSite;
-                    const now = Date.now();
-                    setNowMs(now);
-                    const cleaned = removeUnlockedPaidApp(userId, target.id);
-                    setUnlockedApps(cleaned);
-                    closeWebView();
-                    if (
-                      isAppProtected(target) &&
-                      isAppBadgeUnlockedForUser(target, now) &&
-                      !(isOwner && !currentUserAccess)
-                    ) {
-                      setLocalAlert(null);
-                      setUnlockTargetSite(target);
-                      setUnlockPin('');
-                      setUnlockError(null);
-                      setUnlockSuccessAnim(false);
-                      setClaimingDevice(false);
-                      setPinShakeAnim(false);
-                    } else {
-                      setLocalAlert(`Logged out of ${target.name} — app locked.`);
-                    }
-                  }}
-                  className="min-h-[34px] px-3 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-[11.5px] font-semibold text-red-400 inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>Logout</span>
-                </button>
-              </div>
-            );
-          })()}
-
           {webLoading && (
             <div className="h-[2px] w-full bg-slate-800 overflow-hidden shrink-0">
               <div className="h-full w-1/2 bg-violet-500 animate-pulse" />
