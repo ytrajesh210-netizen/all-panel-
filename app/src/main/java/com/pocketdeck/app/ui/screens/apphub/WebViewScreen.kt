@@ -508,7 +508,8 @@ fun WebViewScreen(
                                     runCatching {
                                         val ws = WebStorage.getInstance()
                                         ws.getOrigins { origins ->
-                                            origins?.keys?.forEach { originKey ->
+                                            origins?.keys?.forEach { rawKey ->
+                                                val originKey = rawKey as? String ?: return@forEach
                                                 val cleanOrigin = originKey.trimEnd('/')
                                                 if (shellOrigin.isBlank() || !cleanOrigin.equals(shellOrigin, ignoreCase = true)) {
                                                     ws.deleteOrigin(originKey)
