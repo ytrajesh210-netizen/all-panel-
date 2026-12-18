@@ -1079,8 +1079,6 @@ export default function App() {
                   currentAvatarColor={currentAvatarColor}
                   currentAvatarUrl={currentAvatarUrl}
                   isOwner={isOwner}
-                  users={communityUsers}
-                  userAccessGrants={userAccessGrants}
                   posts={communityPosts}
                   follows={communityFollows}
                   likes={communityLikes}

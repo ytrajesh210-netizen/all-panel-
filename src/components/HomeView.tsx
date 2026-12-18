@@ -8,21 +8,15 @@ import {
   Loader2,
   Plus,
   RefreshCw,
-  Search,
   Send,
   Share2,
   Trash2,
-  UserCheck,
-  UserPlus,
-  Users,
   X,
 } from 'lucide-react';
 import {
   CommunityFollow,
   CommunityPost,
   CommunityReaction,
-  CommunityUser,
-  UserAccessGrant,
 } from '../types';
 import {
   compressImageFileToDataUrl,
@@ -105,8 +99,6 @@ interface HomeViewProps {
   currentAvatarColor: string;
   currentAvatarUrl?: string;
   isOwner: boolean;
-  users: CommunityUser[];
-  userAccessGrants: Record<string, UserAccessGrant>;
   posts: CommunityPost[];
   follows: CommunityFollow[];
   likes: CommunityReaction[];
@@ -123,8 +115,6 @@ interface HomeViewProps {
   onToggleSave: (postId: string) => Promise<void>;
   onOpenProfileTab?: () => void;
 }
-
-type FeedFilterTab = 'all' | 'following' | 'people';
 
 function formatRelativeTime(ms: number): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
@@ -145,8 +135,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
   currentAvatarColor,
   currentAvatarUrl = '',
   isOwner,
-  users,
-  userAccessGrants,
   posts,
   follows,
   likes,
@@ -159,8 +147,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onToggleSave,
   onOpenProfileTab,
 }) => {
-  const [feedTab, setFeedTab] = useState<FeedFilterTab>('all');
-  const [peopleSearch, setPeopleSearch] = useState('');
   const [composerOpen, setComposerOpen] = useState(false);
   const [postText, setPostText] = useState('');
   const [postImage, setPostImage] = useState<string | undefined>(undefined);
@@ -265,95 +251,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
     return map;
   }, [saves]);
 
-  const visiblePosts: ShowcasePost[] = useMemo(() => {
-    if (feedTab === 'following') {
-      return posts.filter(
-        (p) =>
-          p.authorUid === currentUid ||
-          isFollowingMember(p.authorUid, p.authorUsername)
-      );
-    }
-    return [...posts, ...OFFICIAL_SHOWCASE_POSTS];
-  }, [posts, feedTab, currentUid, followingUidSet, followingUsernameSet]);
-
-  const totalFeedCount = posts.length + OFFICIAL_SHOWCASE_POSTS.length;
-
-  const allMembers = useMemo(() => {
-    const byUsername = new Map<string, CommunityUser>();
-
-    // 1. Live signed-in community profiles (authoritative Auth UIDs)
-    for (const u of users) {
-      const uname = normalizeAccessUsername(u.username) || u.uid;
-      byUsername.set(uname, u);
-    }
-
-    // 2. Post authors not yet in community_users
-    for (const p of posts) {
-      const uname = normalizeAccessUsername(p.authorUsername) || p.authorUid;
-      if (!byUsername.has(uname)) {
-        byUsername.set(uname, {
-          uid: p.authorUid,
-          username: uname,
-          displayName: p.authorName,
-          avatarColor: p.authorAvatarColor,
-          bio: '',
-          updatedAt: p.createdAt,
-        });
-      }
-    }
-
-    // 3. All users added in Admin Panel (userAccessGrants)
-    for (const grant of Object.values(userAccessGrants)) {
-      const uname = normalizeAccessUsername(grant.username);
-      if (!uname || byUsername.has(uname)) continue;
-      const safeId = uname.replace(/[^a-zA-Z0-9_-]/g, '_');
-      byUsername.set(uname, {
-        uid: `u_${safeId}`,
-        username: uname,
-        displayName: uname,
-        avatarColor: '#1E6F2B',
-        bio: '',
-        updatedAt: 0,
-      });
-    }
-
-    // 4. Always ensure current user is included too
-    if (cleanMyUsername && !byUsername.has(cleanMyUsername)) {
-      byUsername.set(cleanMyUsername, {
-        uid: currentUid,
-        username: cleanMyUsername,
-        displayName: currentDisplayName,
-        avatarColor: currentAvatarColor,
-        bio: '',
-        updatedAt: Date.now(),
-      });
-    }
-
-    const q = peopleSearch.trim().toLowerCase();
-    return Array.from(byUsername.values())
-      .filter((u) => {
-        if (!q) return true;
-        return (
-          u.username.toLowerCase().includes(q) ||
-          u.displayName.toLowerCase().includes(q)
-        );
-      })
-      .sort((a, b) => {
-        const aIsMe = a.uid === currentUid || a.username === cleanMyUsername;
-        const bIsMe = b.uid === currentUid || b.username === cleanMyUsername;
-        if (aIsMe !== bIsMe) return aIsMe ? 1 : -1;
-        return a.displayName.localeCompare(b.displayName);
-      });
-  }, [
-    users,
-    posts,
-    userAccessGrants,
-    cleanMyUsername,
-    currentUid,
-    currentDisplayName,
-    currentAvatarColor,
-    peopleSearch,
-  ]);
+  const visiblePosts: ShowcasePost[] = useMemo(
+    () => [...posts, ...OFFICIAL_SHOWCASE_POSTS],
+    [posts]
+  );
 
   const handleSelectPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -397,7 +298,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
       setPostImage(undefined);
       setSelectedPresetId(null);
       setComposerOpen(false);
-      setFeedTab('all');
     } catch (err) {
       if (isPermissionDeniedError(err)) {
         setErrorMsg(
@@ -542,35 +442,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </div>
 
-      {/* Filter Tabs */}
-      <div className="px-4 pb-3 shrink-0">
-        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-[#111622] border border-slate-200/70 dark:border-[#1E2638]">
-          {(
-            [
-              { id: 'all', label: `Feed (${totalFeedCount})` },
-              { id: 'following', label: 'Following' },
-              { id: 'people', label: `People (${allMembers.length})` },
-            ] as Array<{ id: FeedFilterTab; label: string }>
-          ).map((tab) => {
-            const active = feedTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setFeedTab(tab.id)}
-                className={`min-h-[38px] px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap truncate cursor-pointer ${
-                  active
-                    ? 'bg-white dark:bg-[#1B2233] text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
       {/* Scrollable Feed Body */}
       <div className="flex-1 overflow-y-auto px-4 pb-6 space-y-3.5">
         {(permissionError || errorMsg) && (
@@ -580,9 +451,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         )}
 
-        {/* Quick Post Trigger Card (shown on Feed tabs) */}
-        {feedTab !== 'people' && (
-          <div className="rounded-2xl bg-white dark:bg-[#111622] border border-slate-200/80 dark:border-[#1E2638] p-3 flex items-center gap-3">
+        {/* Quick Post Trigger Card */}
+        <div className="rounded-2xl bg-white dark:bg-[#111622] border border-slate-200/80 dark:border-[#1E2638] p-3 flex items-center gap-3">
             <button
               type="button"
               onClick={() => onOpenProfileTab?.()}
@@ -624,130 +494,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <ImagePlus className="w-4 h-4" />
             </button>
           </div>
-        )}
 
-        {feedTab === 'people' ? (
-          <div className="space-y-3">
-            <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={peopleSearch}
-                onChange={(e) => setPeopleSearch(e.target.value)}
-                placeholder="Search members by @username or name..."
-                className="w-full min-h-[44px] pl-10 pr-4 rounded-xl bg-white dark:bg-[#111622] border border-slate-200/80 dark:border-[#1E2638] text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
-
-            {allMembers.length === 0 ? (
-              <div className="py-10 flex flex-col items-center justify-center text-center">
-                <div className="w-12 h-12 rounded-full bg-slate-200/80 dark:bg-[#171E2C] text-slate-500 dark:text-slate-400 flex items-center justify-center">
-                  <Users className="w-5 h-5" />
-                </div>
-                <div className="mt-3 text-sm font-bold text-slate-900 dark:text-white">
-                  No Members Found
-                </div>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-[260px]">
-                  No members matched your search.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {allMembers.map((member) => {
-                  const isMe =
-                    member.uid === currentUid ||
-                    normalizeAccessUsername(member.username) === cleanMyUsername;
-                  const isFollowing = !isMe && isFollowingMember(member.uid, member.username);
-                  const followsMe = !isMe && isFollowerMember(member.uid, member.username);
-                  const isFriend = isFollowing && followsMe;
-                  const busy = busyFollowUid === member.uid;
-                  return (
-                    <div
-                      key={member.uid}
-                      className="rounded-2xl bg-white dark:bg-[#111622] border border-slate-200/80 dark:border-[#1E2638] px-3.5 py-3 flex items-center justify-between gap-3"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div
-                          className="w-10 h-10 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0"
-                          style={{ backgroundColor: member.avatarColor }}
-                        >
-                          {member.displayName.charAt(0).toUpperCase() || 'M'}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1">
-                            <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                              {member.displayName}
-                            </span>
-                            {isMe && (
-                              <span className="text-[10.5px] font-semibold text-[#38BDF8] shrink-0">
-                                (You)
-                              </span>
-                            )}
-                            {isFriend && (
-                              <span className="text-[10.5px] font-semibold text-emerald-400 shrink-0">
-                                · Friend
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                            @{member.username}
-                            {followsMe && !isFollowing ? ' · Follows you' : ''}
-                          </div>
-                        </div>
-                      </div>
-
-                      {isMe ? (
-                        <button
-                          type="button"
-                          onClick={() => onOpenProfileTab?.()}
-                          className="min-h-[38px] px-3 rounded-xl bg-slate-100 dark:bg-[#1B2233] text-xs font-semibold text-slate-700 dark:text-slate-300 shrink-0 cursor-pointer"
-                        >
-                          Profile
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => handleFollowAction(member)}
-                          className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer whitespace-nowrap ${
-                            isFollowing
-                              ? 'bg-slate-100 dark:bg-[#1B2233] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-[#2A344B]'
-                              : 'bg-[#5458F7] hover:bg-[#494DE8] text-white'
-                          }`}
-                        >
-                          {busy ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : isFollowing ? (
-                            <>
-                              <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
-                              {isFriend ? 'Friends 🤝' : 'Following'}
-                            </>
-                          ) : (
-                            <>
-                              <UserPlus className="w-3.5 h-3.5" />
-                              {followsMe ? 'Follow Back' : 'Follow'}
-                            </>
-                          )}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        ) : visiblePosts.length === 0 ? (
+        {visiblePosts.length === 0 ? (
           <div className="py-12 flex flex-col items-center justify-center text-center">
             <div className="w-12 h-12 rounded-full bg-slate-200/80 dark:bg-[#171E2C] text-slate-500 dark:text-slate-400 flex items-center justify-center">
               <ImagePlus className="w-5 h-5" />
             </div>
             <div className="mt-3 text-sm font-bold text-slate-900 dark:text-white">
-              {feedTab === 'following' ? 'No Posts From Following' : 'No Community Posts Yet'}
+              No Community Posts Yet
             </div>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-[260px]">
-              {feedTab === 'following'
-                ? 'Follow members in People or Feed to see their updates here.'
-                : 'Be the first to share a photo or update to the community feed.'}
+              Be the first to share a photo or update to the community feed.
             </p>
             <button
               type="button"
