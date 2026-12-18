@@ -68,6 +68,7 @@ export interface UserProfile {
   bio: string;
   avatarBadge: AvatarBadgeId;
   themeMode: ThemeMode;
+  avatarDataUrl?: string;
 }
 
 export interface AndroidFileEntry {

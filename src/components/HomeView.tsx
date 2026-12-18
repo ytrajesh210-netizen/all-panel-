@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BadgeCheck,
   Bookmark,
@@ -103,6 +103,7 @@ interface HomeViewProps {
   currentUsername: string;
   currentDisplayName: string;
   currentAvatarColor: string;
+  currentAvatarUrl?: string;
   isOwner: boolean;
   users: CommunityUser[];
   userAccessGrants: Record<string, UserAccessGrant>;
@@ -142,6 +143,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   currentUsername,
   currentDisplayName,
   currentAvatarColor,
+  currentAvatarUrl = '',
   isOwner,
   users,
   userAccessGrants,
@@ -172,7 +174,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [busyFollowUid, setBusyFollowUid] = useState<string | null>(null);
   const [busyPostId, setBusyPostId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [quickAvatarError, setQuickAvatarError] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setQuickAvatarError(false);
+  }, [currentAvatarUrl]);
 
   const cleanMyUsername = normalizeAccessUsername(currentUsername);
 
@@ -580,10 +587,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
               type="button"
               onClick={() => onOpenProfileTab?.()}
               aria-label="Open Profile"
-              className="w-10 h-10 rounded-full flex items-center justify-center text-white text-sm font-bold shrink-0 cursor-pointer"
+              className="w-10 h-10 rounded-full overflow-hidden flex items-center justify-center text-white text-sm font-bold shrink-0 cursor-pointer"
               style={{ backgroundColor: currentAvatarColor }}
             >
-              {currentDisplayName.charAt(0).toUpperCase() || 'M'}
+              {currentAvatarUrl && !quickAvatarError ? (
+                <img
+                  src={currentAvatarUrl}
+                  alt={currentDisplayName}
+                  referrerPolicy="no-referrer"
+                  onError={() => setQuickAvatarError(true)}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                currentDisplayName.charAt(0).toUpperCase() || 'M'
+              )}
             </button>
             <button
               type="button"

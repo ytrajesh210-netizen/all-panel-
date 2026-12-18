@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   BadgeCheck,
   Bookmark,
+  Camera,
   Check,
   Compass,
   Copy,
@@ -35,9 +36,11 @@ import {
   UserAccessGrant,
   UserProfile,
 } from '../types';
+import { compressImageFileToDataUrl } from '../services/communityFirestore';
 import {
   buildWhatsappUrl,
   formatRemainingAccessLabel,
+  getUserAvatarColor,
   isLifetimeGrant,
   normalizeAccessUsername,
   normalizeWhatsappDigits,
@@ -45,6 +48,7 @@ import {
 
 interface ProfileViewProps {
   profile: UserProfile;
+  avatarColor?: string;
   supportWhatsappNumber?: string;
   currentUser: User;
   isOwner: boolean;
@@ -92,6 +96,7 @@ const THEME_MODES: Array<{ value: ThemeMode; label: string }> = [
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
   profile,
+  avatarColor,
   supportWhatsappNumber = '',
   currentUser,
   isOwner,
@@ -115,10 +120,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [copiedWhatsAppLink, setCopiedWhatsAppLink] = useState(false);
   const [savedContactToast, setSavedContactToast] = useState(false);
   const launchTimerRef = useRef<number | null>(null);
+  const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
   const [profileTab, setProfileTab] = useState<ProfileSectionTab>('posts');
   const [connectionsSheet, setConnectionsSheet] = useState<ConnectionsSheetMode>(null);
   const [nameInput, setNameInput] = useState(profile.name);
   const [bioInput, setBioInput] = useState(profile.bio);
+  const [avatarImgError, setAvatarImgError] = useState(false);
+  const [photoUpdating, setPhotoUpdating] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
   const [copiedUsername, setCopiedUsername] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -155,6 +163,31 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const displayName =
     nameInput.trim() || currentUser.displayName || rawEmail.split('@')[0] || profile.name;
   const initialLetter = displayName.charAt(0).toUpperCase() || 'M';
+  const resolvedAvatarColor =
+    avatarColor || getUserAvatarColor(rawEmail || currentUser.uid || cleanUsername, isOwner);
+  const effectiveAvatarUrl = (profile.avatarDataUrl || currentUser.photoURL || '').trim();
+
+  useEffect(() => {
+    setAvatarImgError(false);
+  }, [effectiveAvatarUrl]);
+
+  const handleAvatarFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setPhotoUpdating(true);
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file);
+      onUpdateProfile({
+        ...profile,
+        avatarDataUrl: dataUrl,
+      });
+    } catch {
+      // Ignore oversized or invalid photo selection
+    } finally {
+      setPhotoUpdating(false);
+    }
+  };
 
   // Followers, Following, Friends (mutual follows — matched by uid or username)
   const followerRows = useMemo(
@@ -354,7 +387,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     e.preventDefault();
     onUpdateProfile({
       ...profile,
-      name: nameInput.trim() || 'Alex Rivera',
+      name:
+        nameInput.trim() ||
+        currentUser.displayName ||
+        (rawEmail ? rawEmail.split('@')[0] : '') ||
+        'Member',
       bio: bioInput.trim(),
     });
     setSavedToast(true);
@@ -603,12 +640,22 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       {/* Centered Hero Avatar + Handle + Status */}
       <div className="flex flex-col items-center text-center pt-1">
         <div
-          className="w-[88px] h-[88px] rounded-full flex items-center justify-center border-2 border-[#38BDF8] shadow-md"
-          style={{ backgroundColor: isOwner ? '#4F46E5' : '#1E6F2B' }}
+          className="w-[88px] h-[88px] rounded-full overflow-hidden flex items-center justify-center border-2 border-[#38BDF8] shadow-md"
+          style={{ backgroundColor: resolvedAvatarColor }}
         >
-          <span className="text-[34px] font-semibold text-white leading-none select-none">
-            {initialLetter}
-          </span>
+          {effectiveAvatarUrl && !avatarImgError ? (
+            <img
+              src={effectiveAvatarUrl}
+              alt={displayName}
+              referrerPolicy="no-referrer"
+              onError={() => setAvatarImgError(true)}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <span className="text-[34px] font-semibold text-white leading-none select-none">
+              {initialLetter}
+            </span>
+          )}
         </div>
 
         <div className="mt-3 flex items-center justify-center gap-1.5">
@@ -1016,12 +1063,49 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
             <div className="rounded-2xl bg-slate-50 dark:bg-[#0D111B] border border-slate-200/80 dark:border-[#1E2638] p-4 flex flex-col items-center text-center gap-3">
               <div
-                className="w-16 h-16 rounded-full flex items-center justify-center border-2 border-[#38BDF8]"
-                style={{ backgroundColor: isOwner ? '#4F46E5' : '#1E6F2B' }}
+                className="w-16 h-16 rounded-full overflow-hidden flex items-center justify-center border-2 border-[#38BDF8]"
+                style={{ backgroundColor: resolvedAvatarColor }}
               >
-                <span className="text-2xl font-semibold text-white leading-none select-none">
-                  {initialLetter}
-                </span>
+                {effectiveAvatarUrl && !avatarImgError ? (
+                  <img
+                    src={effectiveAvatarUrl}
+                    alt={displayName}
+                    referrerPolicy="no-referrer"
+                    onError={() => setAvatarImgError(true)}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <span className="text-2xl font-semibold text-white leading-none select-none">
+                    {initialLetter}
+                  </span>
+                )}
+              </div>
+              <input
+                ref={avatarFileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleAvatarFileSelected}
+                className="hidden"
+              />
+              <div className="flex items-center justify-center gap-2">
+                <button
+                  type="button"
+                  disabled={photoUpdating}
+                  onClick={() => avatarFileInputRef.current?.click()}
+                  className="min-h-[34px] px-3 rounded-lg bg-slate-200/80 dark:bg-[#171E2E] hover:bg-slate-300/80 dark:hover:bg-[#1F293D] text-xs font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  {photoUpdating ? 'Updating...' : 'Change Photo'}
+                </button>
+                {profile.avatarDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdateProfile({ ...profile, avatarDataUrl: undefined })}
+                    className="min-h-[34px] px-3 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-xs font-semibold text-red-400 cursor-pointer"
+                  >
+                    Reset Photo
+                  </button>
+                )}
               </div>
               {renderAccountStatusPill()}
             </div>

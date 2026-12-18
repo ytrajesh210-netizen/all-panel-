@@ -10,6 +10,7 @@ const KEYS = {
   WEBSITES: 'mexi_websites_v3',
   HIGH_SCORE: 'pocketdeck_2048_high_score_v1',
   PROFILE: 'mexi_profile_v2',
+  PROFILES_BY_ACCOUNT: 'mexi_profiles_by_account_v1',
   VISIBILITY: 'mexi_hub_visibility_v1',
   OWNER_PIN_HINT: 'mexi_owner_pin_hint_v1',
   OWNER_APP_PINS: 'mexi_owner_app_pins_v1',
@@ -615,6 +616,35 @@ export function saveHighScore(score: number): void {
   localStorage.setItem(KEYS.HIGH_SCORE, String(score));
 }
 
+const USER_AVATAR_COLORS = [
+  '#059669',
+  '#2563EB',
+  '#7C3AED',
+  '#DB2777',
+  '#D97706',
+  '#0891B2',
+  '#DC2626',
+  '#0D9488',
+  '#9333EA',
+];
+
+export function getUserAvatarColor(seed: string, isOwner = false): string {
+  if (isOwner) return '#4F46E5';
+  const clean = seed.trim().toLowerCase() || 'mexi_user';
+  let hash = 0;
+  for (let i = 0; i < clean.length; i++) {
+    hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
+  }
+  return USER_AVATAR_COLORS[hash % USER_AVATAR_COLORS.length];
+}
+
+export function getProfileAccountKey(email?: string | null, uid?: string | null): string {
+  const cleanEmail = (email || '').trim().toLowerCase();
+  if (cleanEmail) return cleanEmail;
+  const cleanUid = (uid || '').trim();
+  return cleanUid || 'guest';
+}
+
 export function loadProfile(): UserProfile {
   try {
     const raw = localStorage.getItem(KEYS.PROFILE);
@@ -625,6 +655,7 @@ export function loadProfile(): UserProfile {
       bio: parsed.bio ?? DEFAULT_PROFILE.bio,
       avatarBadge: parsed.avatarBadge || DEFAULT_PROFILE.avatarBadge,
       themeMode: parsed.themeMode || DEFAULT_PROFILE.themeMode,
+      avatarDataUrl: typeof parsed.avatarDataUrl === 'string' ? parsed.avatarDataUrl : undefined,
     };
   } catch {
     return DEFAULT_PROFILE;
@@ -635,10 +666,84 @@ export function saveProfile(profile: UserProfile): void {
   localStorage.setItem(KEYS.PROFILE, JSON.stringify(profile));
 }
 
+export function loadProfileForAccount(
+  accountKey: string,
+  fallbackDisplayName?: string
+): UserProfile {
+  const cleanKey = accountKey.trim().toLowerCase() || 'guest';
+  const cleanFallback = (fallbackDisplayName || '').trim() || 'Member';
+  try {
+    const raw = localStorage.getItem(KEYS.PROFILES_BY_ACCOUNT);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, Partial<UserProfile>>;
+      const entry = parsed?.[cleanKey];
+      if (entry && typeof entry === 'object') {
+        const savedName = typeof entry.name === 'string' ? entry.name.trim() : '';
+        return {
+          name: savedName && savedName !== 'Alex Rivera' ? savedName : cleanFallback,
+          bio: typeof entry.bio === 'string' ? entry.bio : DEFAULT_PROFILE.bio,
+          avatarBadge: entry.avatarBadge || DEFAULT_PROFILE.avatarBadge,
+          themeMode: entry.themeMode || DEFAULT_PROFILE.themeMode,
+          avatarDataUrl:
+            typeof entry.avatarDataUrl === 'string' && entry.avatarDataUrl
+              ? entry.avatarDataUrl
+              : undefined,
+        };
+      }
+    }
+  } catch {
+    // Ignore parse errors and return account-specific defaults
+  }
+
+  return {
+    name: cleanFallback,
+    bio: DEFAULT_PROFILE.bio,
+    avatarBadge: DEFAULT_PROFILE.avatarBadge,
+    themeMode: DEFAULT_PROFILE.themeMode,
+  };
+}
+
+export function saveProfileForAccount(accountKey: string, profile: UserProfile): void {
+  const cleanKey = accountKey.trim().toLowerCase() || 'guest';
+  let map: Record<string, UserProfile> = {};
+  try {
+    const raw = localStorage.getItem(KEYS.PROFILES_BY_ACCOUNT);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, UserProfile>;
+      if (parsed && typeof parsed === 'object') {
+        map = parsed;
+      }
+    }
+  } catch {
+    map = {};
+  }
+  map[cleanKey] = profile;
+  try {
+    localStorage.setItem(KEYS.PROFILES_BY_ACCOUNT, JSON.stringify(map));
+  } catch {
+    // Retry without custom avatar image if storage quota exceeded
+    try {
+      map[cleanKey] = { ...profile, avatarDataUrl: undefined };
+      localStorage.setItem(KEYS.PROFILES_BY_ACCOUNT, JSON.stringify(map));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+}
+
+export function clearLegacySharedProfile(): void {
+  try {
+    localStorage.removeItem(KEYS.PROFILE);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export interface StoredAuthHint {
   uid: string;
   email: string;
   displayName: string;
+  photoURL?: string;
   emailVerified: boolean;
 }
 
@@ -658,6 +763,7 @@ export function loadAuthHint(): StoredAuthHint | null {
       uid: parsed.uid,
       email: typeof parsed.email === 'string' ? parsed.email : '',
       displayName: typeof parsed.displayName === 'string' ? parsed.displayName : '',
+      photoURL: typeof parsed.photoURL === 'string' ? parsed.photoURL : '',
       emailVerified: Boolean(parsed.emailVerified),
     };
   } catch {

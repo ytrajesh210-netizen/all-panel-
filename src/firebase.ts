@@ -42,6 +42,7 @@ export interface OptimisticGoogleUser {
   uid: string;
   email: string;
   displayName: string;
+  photoURL: string;
   emailVerified: boolean;
 }
 
@@ -83,6 +84,7 @@ function decodeGoogleJwtPayload(idToken: string): OptimisticGoogleUser | null {
       sub?: string;
       email?: string;
       name?: string;
+      picture?: string;
       email_verified?: boolean;
     };
     if (!payload.sub || !payload.email) return null;
@@ -90,6 +92,7 @@ function decodeGoogleJwtPayload(idToken: string): OptimisticGoogleUser | null {
       uid: `google_${payload.sub}`,
       email: payload.email,
       displayName: payload.name || payload.email.split('@')[0] || 'Member',
+      photoURL: typeof payload.picture === 'string' ? payload.picture : '',
       emailVerified: Boolean(payload.email_verified),
     };
   } catch {

@@ -48,16 +48,20 @@ import {
 } from './types';
 import { loadChessWins } from './utils/chessEngine';
 import {
+  clearLegacySharedProfile,
   clearUserUnlockedPaidApps,
+  DEFAULT_PROFILE,
   formatRemainingAccessLabel,
   getMexiDeviceId,
+  getProfileAccountKey,
+  getUserAvatarColor,
   isAppPinRevoked,
   isLifetimeGrant,
   loadAuthHint,
   loadCloudHubSnapshotCache,
   loadCommunitySnapshotCache,
   loadHubVisibility,
-  loadProfile,
+  loadProfileForAccount,
   loadUnlockedPaidApps,
   loadWebsites,
   normalizeAccessUsername,
@@ -68,7 +72,7 @@ import {
   saveCloudHubSnapshotCache,
   saveCommunitySnapshotCache,
   saveHubVisibility,
-  saveProfile,
+  saveProfileForAccount,
   saveWebsites,
   STARTER_WEBSITES,
   StoredAuthHint,
@@ -109,9 +113,16 @@ export default function App() {
   const [hasCloudSnapshot, setHasCloudSnapshot] = useState(
     () => initialCloudCache.apps.length > 0
   );
-  const [profile, setProfile] = useState<UserProfile>(() => loadProfile());
-  const [mobileCodeOpen, setMobileCodeOpen] = useState(false);
   const [authHint, setAuthHint] = useState<StoredAuthHint | null>(() => loadAuthHint());
+  const [profile, setProfile] = useState<UserProfile>(() => {
+    const hint = loadAuthHint();
+    if (!hint) return { ...DEFAULT_PROFILE };
+    const key = getProfileAccountKey(hint.email, hint.uid);
+    const fallback =
+      hint.displayName?.trim() || (hint.email ? hint.email.split('@')[0] : '') || 'Member';
+    return loadProfileForAccount(key, fallback);
+  });
+  const [mobileCodeOpen, setMobileCodeOpen] = useState(false);
   const [optimisticGoogleUser, setOptimisticGoogleUser] = useState<OptimisticGoogleUser | null>(null);
   const [authGateError, setAuthGateError] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -143,6 +154,7 @@ export default function App() {
           uid: optimisticGoogleUser.uid,
           email: optimisticGoogleUser.email,
           displayName: optimisticGoogleUser.displayName,
+          photoURL: optimisticGoogleUser.photoURL || null,
           emailVerified: optimisticGoogleUser.emailVerified,
         } as User)
       : !authReady && authHint
@@ -150,6 +162,7 @@ export default function App() {
             uid: authHint.uid,
             email: authHint.email,
             displayName: authHint.displayName,
+            photoURL: authHint.photoURL || null,
             emailVerified: authHint.emailVerified,
           } as User)
         : null);
@@ -196,6 +209,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    clearLegacySharedProfile();
     void syncCatalogFromServer();
     void testFirestoreConnection();
     if (!isAndroidShell) {
@@ -211,18 +225,11 @@ export default function App() {
             uid: optUser.uid,
             email: optUser.email,
             displayName: optUser.displayName,
+            photoURL: optUser.photoURL || '',
             emailVerified: optUser.emailVerified,
           };
           setAuthHint(nextHint);
           saveAuthHint(nextHint);
-          if (optUser.displayName) {
-            setProfile((prev) => {
-              if (prev.name && prev.name !== 'Alex Rivera') return prev;
-              const next = { ...prev, name: optUser.displayName };
-              saveProfile(next);
-              return next;
-            });
-          }
         }
       },
       (errMsg) => {
@@ -243,6 +250,7 @@ export default function App() {
           uid: user.uid,
           email: user.email || '',
           displayName: user.displayName || '',
+          photoURL: user.photoURL || '',
           emailVerified: Boolean(user.emailVerified),
         };
         setAuthHint(nextHint);
@@ -250,14 +258,6 @@ export default function App() {
       } else {
         setAuthHint(null);
         saveAuthHint(null);
-      }
-      if (user?.displayName) {
-        setProfile((prev) => {
-          if (prev.name && prev.name !== 'Alex Rivera') return prev;
-          const next = { ...prev, name: user.displayName || prev.name };
-          saveProfile(next);
-          return next;
-        });
       }
     });
 
@@ -304,6 +304,23 @@ export default function App() {
     };
   }, [authReady, currentUser, optimisticGoogleUser]);
 
+  const activeAccountKey = effectiveUser
+    ? getProfileAccountKey(effectiveUser.email, effectiveUser.uid)
+    : '';
+  const activeFallbackName =
+    effectiveUser?.displayName?.trim() ||
+    (effectiveUser?.email ? effectiveUser.email.split('@')[0] : '') ||
+    'Member';
+
+  const hasEffectiveUser = Boolean(effectiveUser);
+  useEffect(() => {
+    if (!hasEffectiveUser || !activeAccountKey) {
+      setProfile({ ...DEFAULT_PROFILE });
+      return;
+    }
+    setProfile(loadProfileForAccount(activeAccountKey, activeFallbackName));
+  }, [activeAccountKey, activeFallbackName, hasEffectiveUser]);
+
   const currentUsername = normalizeAccessUsername(effectiveUser?.email || '');
   const currentUserAccess = currentUsername ? userAccessGrants[currentUsername] || null : null;
   const currentDisplayName =
@@ -311,7 +328,11 @@ export default function App() {
     effectiveUser?.displayName ||
     (effectiveUser?.email ? effectiveUser.email.split('@')[0] : '') ||
     'Member';
-  const currentAvatarColor = isOwner ? '#4F46E5' : '#1E6F2B';
+  const currentAvatarColor = getUserAvatarColor(
+    effectiveUser?.email || effectiveUser?.uid || currentUsername || 'mexi_user',
+    isOwner
+  );
+  const currentAvatarUrl = profile.avatarDataUrl || effectiveUser?.photoURL || '';
 
   useEffect(() => {
     if (!authReady) return;
@@ -833,26 +854,32 @@ export default function App() {
 
   const handleUpdateProfile = (next: UserProfile) => {
     setProfile(next);
-    saveProfile(next);
+    if (activeAccountKey) {
+      saveProfileForAccount(activeAccountKey, next);
+    }
   };
 
   const handleAuthDisplayName = (name: string) => {
     const clean = name.trim();
     if (!clean) return;
-    setProfile((prev) => {
-      const next = { ...prev, name: clean };
-      saveProfile(next);
-      return next;
-    });
+    const targetUser = auth.currentUser || effectiveUser;
+    if (!targetUser) return;
+    const key = getProfileAccountKey(targetUser.email, targetUser.uid);
+    const existing = loadProfileForAccount(key, clean);
+    const next = { ...existing, name: clean };
+    saveProfileForAccount(key, next);
+    setProfile(next);
   };
 
   const handleSignOut = async () => {
     clearUserUnlockedPaidApps(effectiveUser?.uid);
+    clearLegacySharedProfile();
     window.MexiNative?.logoutAllApps?.();
     setOptimisticGoogleUser(null);
     setAuthGateError(null);
     setAuthHint(null);
     saveAuthHint(null);
+    setProfile({ ...DEFAULT_PROFILE });
     await signOutAccount();
     prepareNativeGoogleSignIn();
     setActiveTab('home');
@@ -1050,6 +1077,7 @@ export default function App() {
                   currentUsername={currentUsername || 'mexi_user'}
                   currentDisplayName={currentDisplayName}
                   currentAvatarColor={currentAvatarColor}
+                  currentAvatarUrl={currentAvatarUrl}
                   isOwner={isOwner}
                   users={communityUsers}
                   userAccessGrants={userAccessGrants}
@@ -1096,6 +1124,7 @@ export default function App() {
               {activeTab === 'profile' && (
                 <ProfileView
                   profile={profile}
+                  avatarColor={currentAvatarColor}
                   supportWhatsappNumber={hubVisibility.supportWhatsappNumber || ''}
                   currentUser={activeUser}
                   isOwner={isOwner}
