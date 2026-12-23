@@ -62,11 +62,163 @@ try {
   // Ignore sessionStorage access issues
 }
 
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {
-      // Ignore registration failure on unsupported WebView contexts
+const AUTO_UPDATE_KEY = 'mexi_auto_upd_ver_v1';
+
+function extractEntryScriptFileFromDoc(): string | null {
+  const scripts = Array.from(document.querySelectorAll('script[type="module"][src]'));
+  for (const script of scripts) {
+    const src = script.getAttribute('src') || '';
+    const match = src.match(/\/assets\/([A-Za-z0-9._-]+\.js)(?:[?#]|$)/);
+    if (match?.[1]) return match[1];
+  }
+  return null;
+}
+
+function extractEntryScriptFileFromHtml(html: string): string | null {
+  const matches = html.matchAll(/<script\b[^>]*>/gi);
+  for (const m of matches) {
+    const tag = m[0];
+    if (!/\btype\s*=\s*["']?module["']?/i.test(tag)) continue;
+    const srcMatch = tag.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
+    const src = srcMatch?.[1] || '';
+    const fileMatch = src.match(/\/assets\/([A-Za-z0-9._-]+\.js)(?:[?#]|$)/);
+    if (fileMatch?.[1]) return fileMatch[1];
+  }
+  return null;
+}
+
+if (import.meta.env.PROD) {
+  const currentEntryFile = extractEntryScriptFileFromDoc();
+  if (currentEntryFile) {
+    try {
+      if (sessionStorage.getItem(AUTO_UPDATE_KEY) === currentEntryFile) {
+        sessionStorage.removeItem(AUTO_UPDATE_KEY);
+      }
+    } catch {
+      // Ignore sessionStorage access issues
+    }
+  }
+
+  let swReg: ServiceWorkerRegistration | null = null;
+  let lastCheckMs = 0;
+  let checkInFlight = false;
+  let hasReloaded = false;
+  const hadController = 'serviceWorker' in navigator && Boolean(navigator.serviceWorker.controller);
+
+  const reloadOnce = () => {
+    if (hasReloaded) return;
+    hasReloaded = true;
+    window.location.reload();
+  };
+
+  const checkForUpdates = async (force = false) => {
+    if (hasReloaded || checkInFlight || !navigator.onLine) return;
+    const now = Date.now();
+    if (!force && now - lastCheckMs < 15000) return;
+    lastCheckMs = now;
+    checkInFlight = true;
+    try {
+      if (swReg) {
+        swReg.update().catch(() => {
+          // Ignore update check failure
+        });
+      }
+      if (!currentEntryFile) return;
+      const res = await fetch(`./index.html?__upd=${now}`, { cache: 'no-store' });
+      if (!res.ok || res.redirected) return;
+      const html = await res.text();
+      const latestEntryFile = extractEntryScriptFileFromHtml(html);
+      if (!latestEntryFile || latestEntryFile === currentEntryFile) return;
+
+      let prevTarget: string | null = null;
+      try {
+        prevTarget = sessionStorage.getItem(AUTO_UPDATE_KEY);
+      } catch {
+        // Ignore sessionStorage access issues
+      }
+      if (prevTarget === latestEntryFile) return;
+      try {
+        sessionStorage.setItem(AUTO_UPDATE_KEY, latestEntryFile);
+      } catch {
+        // Ignore sessionStorage access issues
+      }
+
+      if ('caches' in window) {
+        try {
+          const keys = await caches.keys();
+          await Promise.all(
+            keys.map(async (k) => {
+              const cache = await caches.open(k);
+              const reqs = await cache.keys();
+              await Promise.all(
+                reqs
+                  .filter((r) => {
+                    try {
+                      const p = new URL(r.url).pathname;
+                      return p.endsWith('/') || p.endsWith('.html');
+                    } catch {
+                      return false;
+                    }
+                  })
+                  .map((r) => cache.delete(r))
+              );
+            })
+          );
+        } catch {
+          // Ignore cache cleanup failure
+        }
+      }
+
+      reloadOnce();
+    } catch {
+      // Offline or transient network error
+    } finally {
+      checkInFlight = false;
+    }
+  };
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController) {
+        reloadOnce();
+      }
     });
+
+    window.addEventListener('load', () => {
+      navigator.serviceWorker
+        .register('./sw.js', { updateViaCache: 'none' })
+        .then((reg) => {
+          swReg = reg;
+          reg.update().catch(() => {
+            // Ignore update check failure
+          });
+        })
+        .catch(() => {
+          // Ignore registration failure on unsupported WebView contexts
+        });
+
+      window.setTimeout(() => {
+        void checkForUpdates(true);
+      }, 4000);
+    });
+  } else {
+    window.addEventListener('load', () => {
+      window.setTimeout(() => {
+        void checkForUpdates(true);
+      }, 4000);
+    });
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      void checkForUpdates(false);
+    }
+  });
+  window.addEventListener('online', () => {
+    void checkForUpdates(true);
+  });
+  window.addEventListener('mexi:shell-resume', () => {
+    void checkForUpdates(false);
   });
 }
 

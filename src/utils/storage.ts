@@ -61,6 +61,9 @@ export const DEFAULT_HUB_VISIBILITY: HubVisibilitySettings = {
   paidPasscodeHash: '',
   pinnedAppIds: [],
   supportWhatsappNumber: '',
+  latestApkVersion: '',
+  latestApkUrl: '',
+  latestApkNotes: '',
 };
 
 export function normalizeWhatsappDigits(raw?: string): string {
@@ -592,6 +595,12 @@ export function loadHubVisibility(): HubVisibilitySettings {
       supportWhatsappNumber: normalizeWhatsappDigits(
         typeof parsed.supportWhatsappNumber === 'string' ? parsed.supportWhatsappNumber : ''
       ),
+      latestApkVersion:
+        typeof parsed.latestApkVersion === 'string' ? parsed.latestApkVersion.trim().slice(0, 32) : '',
+      latestApkUrl:
+        typeof parsed.latestApkUrl === 'string' ? sanitizeApkDownloadUrl(parsed.latestApkUrl) : '',
+      latestApkNotes:
+        typeof parsed.latestApkNotes === 'string' ? parsed.latestApkNotes.trim().slice(0, 220) : '',
     };
   } catch {
     return { ...DEFAULT_HUB_VISIBILITY };
@@ -600,6 +609,101 @@ export function loadHubVisibility(): HubVisibilitySettings {
 
 export function saveHubVisibility(settings: HubVisibilitySettings): void {
   localStorage.setItem(KEYS.VISIBILITY, JSON.stringify(settings));
+}
+
+const APK_ACK_VERSION_KEY = 'mexi_apk_ack_ver_v1';
+
+export function sanitizeApkDownloadUrl(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed || trimmed.length > 500) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    if (!parsed.hostname) return '';
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
+
+export function getInstalledNativeAppVersion(): { versionName: string; versionCode: number } | null {
+  if (typeof window === 'undefined' || !window.MexiNative) return null;
+  try {
+    const rawName =
+      typeof window.MexiNative.getAppVersionName === 'function'
+        ? String(window.MexiNative.getAppVersionName() || '').trim()
+        : '';
+    const rawCode =
+      typeof window.MexiNative.getAppVersionCode === 'function'
+        ? Number(window.MexiNative.getAppVersionCode())
+        : 0;
+    if (!rawName && (!Number.isFinite(rawCode) || rawCode <= 0)) return null;
+    return {
+      versionName: rawName,
+      versionCode: Number.isFinite(rawCode) && rawCode > 0 ? Math.floor(rawCode) : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function compareVersionStrings(a: string, b: string): number {
+  const cleanA = a.trim().replace(/^v/i, '');
+  const cleanB = b.trim().replace(/^v/i, '');
+  if (!cleanA && !cleanB) return 0;
+  const partsA = cleanA.split('.').map((p) => Number.parseInt(p.replace(/[^\d]/g, ''), 10) || 0);
+  const partsB = cleanB.split('.').map((p) => Number.parseInt(p.replace(/[^\d]/g, ''), 10) || 0);
+  const len = Math.max(partsA.length, partsB.length);
+  for (let i = 0; i < len; i++) {
+    const av = partsA[i] || 0;
+    const bv = partsB[i] || 0;
+    if (av > bv) return 1;
+    if (av < bv) return -1;
+  }
+  return 0;
+}
+
+export function loadAcknowledgedApkVersion(): string {
+  try {
+    return (localStorage.getItem(APK_ACK_VERSION_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function saveAcknowledgedApkVersion(version: string): void {
+  try {
+    const clean = version.trim();
+    if (clean) {
+      localStorage.setItem(APK_ACK_VERSION_KEY, clean);
+    } else {
+      localStorage.removeItem(APK_ACK_VERSION_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function isApkUpdateAvailable(
+  visibility: HubVisibilitySettings,
+  acknowledgedVersion?: string
+): boolean {
+  const latestVer = (visibility.latestApkVersion || '').trim();
+  const latestUrl = sanitizeApkDownloadUrl(visibility.latestApkUrl);
+  if (!latestVer || !latestUrl) return false;
+
+  const installed = getInstalledNativeAppVersion();
+  if (installed) {
+    if (/^\d+$/.test(latestVer) && installed.versionCode > 0) {
+      return Number.parseInt(latestVer, 10) > installed.versionCode;
+    }
+    if (installed.versionName) {
+      return compareVersionStrings(latestVer, installed.versionName) > 0;
+    }
+  }
+
+  const ack = (acknowledgedVersion ?? loadAcknowledgedApkVersion()).trim();
+  return ack !== latestVer;
 }
 
 export function loadHighScore(): number {

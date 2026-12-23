@@ -324,9 +324,19 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
     [cloudPinnedIds, isOwner, userPinnedIds, userUnpinnedCloudIds]
   );
 
-  const pinnedApps = filteredWebsites.filter((site) => isSitePinned(site.id));
-  const freeApps = filteredWebsites.filter((site) => site.tier === 'free');
-  const paidApps = filteredWebsites.filter((site) => site.tier === 'paid');
+  const getPinSortIndex = (appId: string) => {
+    if (!isSitePinned(appId)) return Number.POSITIVE_INFINITY;
+    const localIdx = userPinnedIds.indexOf(appId);
+    if (localIdx !== -1) return localIdx;
+    const cloudIdx = cloudPinnedIds.indexOf(appId);
+    return cloudIdx !== -1 ? 1000 + cloudIdx : 2000;
+  };
+
+  const sortPinnedFirst = (list: SavedWebsite[]) =>
+    [...list].sort((a, b) => getPinSortIndex(a.id) - getPinSortIndex(b.id));
+
+  const freeApps = sortPinnedFirst(filteredWebsites.filter((site) => site.tier === 'free'));
+  const paidApps = sortPinnedFirst(filteredWebsites.filter((site) => site.tier === 'paid'));
   const isFreeHidden = visibility.hideFreeApps;
   const isPaidHidden = visibility.hidePaidApps;
   const hiddenStatusLabel =
@@ -998,10 +1008,12 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
         <button
           type="button"
           onClick={() => handleOpenSite(site)}
-          className={`relative w-14 h-14 rounded-2xl bg-white dark:bg-[#14171F] border flex items-center justify-center transition-transform active:scale-95 cursor-pointer ${
+          className={`relative w-14 h-14 rounded-2xl bg-white dark:bg-[#14171F] flex items-center justify-center transition-transform active:scale-95 cursor-pointer ${
             justUnlockedTile
-              ? 'border-emerald-400 animate-mexi-card-unlock'
-              : 'border-slate-200 dark:border-[#282E3D] hover:border-slate-300 dark:hover:border-slate-600'
+              ? 'border border-emerald-400 animate-mexi-card-unlock'
+              : pinned
+                ? 'border-[1.5px] border-[#06B6D4]'
+                : 'border border-slate-200 dark:border-[#282E3D] hover:border-slate-300 dark:hover:border-slate-600'
           }`}
           aria-label={`Open ${site.name}`}
         >
@@ -1009,7 +1021,9 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
             <span className="absolute inset-0 rounded-2xl border-2 border-emerald-400 animate-mexi-ring pointer-events-none" />
           )}
           <div
-            className="w-full h-full rounded-2xl flex items-center justify-center text-lg font-bold"
+            className={`w-full h-full flex items-center justify-center text-lg font-bold ${
+              pinned ? 'rounded-[14px]' : 'rounded-2xl'
+            }`}
             style={{
               backgroundColor: `${site.accentColor}22`,
               color: site.accentColor,
@@ -1020,10 +1034,10 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
 
           {pinned && (
             <span
-              className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-amber-400 text-black flex items-center justify-center shadow-xs animate-mexi-unlock"
+              className="absolute top-[3px] left-[3px] w-[18px] h-[18px] rounded-full bg-[#06B6D4] text-[#0A0C10] flex items-center justify-center shadow-xs animate-mexi-unlock pointer-events-none"
               title="Pinned"
             >
-              <Pin className="w-2.5 h-2.5" />
+              <Pin className="w-2.5 h-2.5 fill-current stroke-[2.2]" />
             </span>
           )}
 
@@ -1075,7 +1089,7 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
             <button
               type="button"
               onClick={() => handleTogglePinSite(site)}
-              className="w-full px-3 py-2 text-left text-xs font-medium text-amber-500 hover:bg-amber-500/10 flex items-center gap-2 cursor-pointer"
+              className="w-full px-3 py-2 text-left text-xs font-medium text-[#06B6D4] hover:bg-cyan-500/10 flex items-center gap-2 cursor-pointer"
             >
               {pinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
               {pinned ? 'Unpin' : 'Pin to Top'}
@@ -1203,29 +1217,6 @@ export const AppHubView: React.FC<AppHubViewProps> = ({
             </div>
             <span className="text-xs font-semibold text-amber-400 shrink-0">Open</span>
           </button>
-        )}
-
-        {pinnedApps.length > 0 && (
-          <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="px-1.5 py-0.5 rounded-md bg-amber-500/20 text-amber-400 text-[10px] font-bold inline-flex items-center gap-1">
-                  <Pin className="w-2.5 h-2.5" />
-                  PINNED
-                </span>
-                <span className="text-xs font-semibold tracking-wider text-slate-500 dark:text-slate-400">
-                  PINNED APPS
-                </span>
-              </div>
-              <span className="text-xs font-medium text-amber-400 tabular-nums">
-                {pinnedApps.length} Pinned
-              </span>
-            </div>
-
-            <div className="grid grid-cols-4 gap-x-2.5 gap-y-4">
-              {pinnedApps.map((site) => renderTile(site, 'pinned'))}
-            </div>
-          </section>
         )}
 
         <section className="space-y-3">

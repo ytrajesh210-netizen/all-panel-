@@ -1,5 +1,6 @@
 package com.pocketdeck.app.ui.screens.apphub
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.BroadcastReceiver
@@ -17,7 +18,10 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -71,6 +75,7 @@ import com.google.android.gms.auth.api.signin.GoogleSignInClient
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.tasks.Task
+import com.pocketdeck.app.BuildConfig
 import org.json.JSONObject
 import java.security.MessageDigest
 
@@ -169,6 +174,12 @@ private class MexiJsBridge(
         if (url.isBlank()) return
         mainHandler.post { onOpenSite("", "External", url, -1L, false) }
     }
+
+    @JavascriptInterface
+    fun getAppVersionName(): String = BuildConfig.VERSION_NAME
+
+    @JavascriptInterface
+    fun getAppVersionCode(): Int = BuildConfig.VERSION_CODE
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -191,8 +202,78 @@ fun WebViewScreen(
     var cachedGoogleClient by remember { mutableStateOf<GoogleSignInClient?>(null) }
     var cachedClientId by remember { mutableStateOf<String?>(null) }
     var preSignOutTask by remember { mutableStateOf<Task<Void>?>(null) }
+    var pendingPermissionRequest by remember { mutableStateOf<PermissionRequest?>(null) }
+    var pendingGeolocationCallback by remember { mutableStateOf<GeolocationPermissions.Callback?>(null) }
+    var pendingGeolocationOrigin by remember { mutableStateOf<String?>(null) }
+    var pendingFilePathCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val composeContext = LocalContext.current
+
+    val grantAvailableMediaResources: (PermissionRequest) -> Unit = { request ->
+        val granted = mutableListOf<String>()
+        for (resource in request.resources) {
+            when (resource) {
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> {
+                    if (ContextCompat.checkSelfPermission(composeContext, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        granted.add(resource)
+                    }
+                }
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> {
+                    if (ContextCompat.checkSelfPermission(composeContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        granted.add(resource)
+                    }
+                }
+                PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID,
+                PermissionRequest.RESOURCE_MIDI_SYSEX -> {
+                    granted.add(resource)
+                }
+            }
+        }
+        if (granted.isNotEmpty()) {
+            runCatching { request.grant(granted.toTypedArray()) }
+        } else {
+            runCatching { request.deny() }
+        }
+    }
+
+    val mediaPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        val req = pendingPermissionRequest
+        pendingPermissionRequest = null
+        if (req != null) {
+            grantAvailableMediaResources(req)
+        }
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val callback = pendingGeolocationCallback
+        val origin = pendingGeolocationOrigin
+        pendingGeolocationCallback = null
+        pendingGeolocationOrigin = null
+        if (callback != null && origin != null) {
+            val fineGranted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                ContextCompat.checkSelfPermission(composeContext, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            val coarseGranted = results[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+                ContextCompat.checkSelfPermission(composeContext, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            runCatching { callback.invoke(origin, fineGranted || coarseGranted, false) }
+        }
+    }
+
+    val fileChooserLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val callback = pendingFilePathCallback
+        pendingFilePathCallback = null
+        if (callback != null) {
+            val uris = runCatching {
+                WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+            }.getOrNull()
+            callback.onReceiveValue(uris)
+        }
+    }
 
     val getOrCreateGoogleClient: (Activity, String) -> GoogleSignInClient = { activity, clientId ->
         val existing = cachedGoogleClient
@@ -346,6 +427,19 @@ fun WebViewScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            pendingPermissionRequest?.let { req ->
+                runCatching { req.deny() }
+            }
+            pendingPermissionRequest = null
+            val geoCb = pendingGeolocationCallback
+            val geoOrigin = pendingGeolocationOrigin
+            if (geoCb != null && geoOrigin != null) {
+                runCatching { geoCb.invoke(geoOrigin, false, false) }
+            }
+            pendingGeolocationCallback = null
+            pendingGeolocationOrigin = null
+            pendingFilePathCallback?.onReceiveValue(null)
+            pendingFilePathCallback = null
             webViewRef?.let { view ->
                 (view.parent as? ViewGroup)?.let { parent ->
                     ViewCompat.setOnApplyWindowInsetsListener(parent, null)
@@ -424,6 +518,10 @@ fun WebViewScreen(
                     settings.javaScriptCanOpenWindowsAutomatically = true
                     settings.setSupportMultipleWindows(false)
                     settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    settings.mediaPlaybackRequiresUserGesture = false
+                    settings.setGeolocationEnabled(true)
+                    settings.allowFileAccess = true
+                    settings.allowContentAccess = true
                     settings.userAgentString = settings.userAgentString
                         .replace("; wv", "")
                         .replace(Regex("Version/\\d+\\.\\d+\\s*"), "")
@@ -608,6 +706,98 @@ fun WebViewScreen(
                         override fun onProgressChanged(view: WebView?, newProgress: Int) {
                             loadProgress = newProgress
                             if (newProgress >= 100) isLoading = false
+                        }
+
+                        override fun onPermissionRequest(request: PermissionRequest?) {
+                            if (request == null) return
+                            Handler(Looper.getMainLooper()).post {
+                                val missing = mutableListOf<String>()
+                                for (res in request.resources) {
+                                    when (res) {
+                                        PermissionRequest.RESOURCE_VIDEO_CAPTURE -> {
+                                            if (ContextCompat.checkSelfPermission(composeContext, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                                                missing.add(Manifest.permission.CAMERA)
+                                            }
+                                        }
+                                        PermissionRequest.RESOURCE_AUDIO_CAPTURE -> {
+                                            if (ContextCompat.checkSelfPermission(composeContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                                missing.add(Manifest.permission.RECORD_AUDIO)
+                                            }
+                                        }
+                                    }
+                                }
+                                if (missing.isEmpty()) {
+                                    grantAvailableMediaResources(request)
+                                } else {
+                                    pendingPermissionRequest?.let { oldReq ->
+                                        runCatching { oldReq.deny() }
+                                    }
+                                    pendingPermissionRequest = request
+                                    mediaPermissionLauncher.launch(missing.distinct().toTypedArray())
+                                }
+                            }
+                        }
+
+                        override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+                            if (pendingPermissionRequest === request) {
+                                pendingPermissionRequest = null
+                            }
+                        }
+
+                        override fun onGeolocationPermissionsShowPrompt(
+                            origin: String?,
+                            callback: GeolocationPermissions.Callback?
+                        ) {
+                            if (origin.isNullOrBlank() || callback == null) return
+                            Handler(Looper.getMainLooper()).post {
+                                val hasFine = ContextCompat.checkSelfPermission(composeContext, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                                val hasCoarse = ContextCompat.checkSelfPermission(composeContext, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                                if (hasFine || hasCoarse) {
+                                    runCatching { callback.invoke(origin, true, false) }
+                                } else {
+                                    val prevCb = pendingGeolocationCallback
+                                    val prevOrigin = pendingGeolocationOrigin
+                                    if (prevCb != null && prevOrigin != null) {
+                                        runCatching { prevCb.invoke(prevOrigin, false, false) }
+                                    }
+                                    pendingGeolocationCallback = callback
+                                    pendingGeolocationOrigin = origin
+                                    locationPermissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
+                                    )
+                                }
+                            }
+                        }
+
+                        override fun onGeolocationPermissionsHidePrompt() {
+                            pendingGeolocationCallback = null
+                            pendingGeolocationOrigin = null
+                        }
+
+                        override fun onShowFileChooser(
+                            webView: WebView?,
+                            filePathCallback: ValueCallback<Array<Uri>>?,
+                            fileChooserParams: FileChooserParams?
+                        ): Boolean {
+                            pendingFilePathCallback?.onReceiveValue(null)
+                            val callback = filePathCallback ?: return false
+                            pendingFilePathCallback = callback
+                            val chooserIntent = runCatching { fileChooserParams?.createIntent() }.getOrNull()
+                                ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                                    addCategory(Intent.CATEGORY_OPENABLE)
+                                    type = "*/*"
+                                }
+                            return try {
+                                fileChooserLauncher.launch(chooserIntent)
+                                true
+                            } catch (_: Exception) {
+                                pendingFilePathCallback?.onReceiveValue(null)
+                                pendingFilePathCallback = null
+                                false
+                            }
                         }
                     }
 

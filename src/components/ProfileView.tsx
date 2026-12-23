@@ -8,6 +8,7 @@ import {
   Check,
   Compass,
   Copy,
+  Download,
   Globe,
   Heart,
   LayoutGrid,
@@ -49,6 +50,8 @@ interface ProfileViewProps {
   profile: UserProfile;
   avatarColor?: string;
   supportWhatsappNumber?: string;
+  availableApkUpdate?: { version: string; url: string; notes?: string } | null;
+  onOpenApkUpdate?: () => void;
   currentUser: User;
   isOwner: boolean;
   userAccessGrant: UserAccessGrant | null;
@@ -97,6 +100,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   profile,
   avatarColor,
   supportWhatsappNumber = '',
+  availableApkUpdate = null,
+  onOpenApkUpdate,
   currentUser,
   isOwner,
   userAccessGrant,
@@ -643,6 +648,31 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <span className="text-[11px] text-emerald-500 font-medium mt-0.5">Friends 🤝</span>
         </button>
       </div>
+
+      {availableApkUpdate && onOpenApkUpdate && (
+        <button
+          type="button"
+          onClick={onOpenApkUpdate}
+          className="w-full rounded-2xl bg-violet-600/12 dark:bg-violet-500/15 border border-violet-500/35 px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-violet-600/18 dark:hover:bg-violet-500/20 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-violet-600 text-white flex items-center justify-center shrink-0">
+              <Download className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-900 dark:text-white leading-tight truncate">
+                Update Available ({/^v/i.test(availableApkUpdate.version) ? availableApkUpdate.version : `v${availableApkUpdate.version}`})
+              </div>
+              <div className="text-[11px] text-violet-600 dark:text-violet-300 truncate mt-0.5">
+                Tap to download &amp; update without losing data
+              </div>
+            </div>
+          </div>
+          <span className="px-2.5 py-1.5 rounded-lg bg-violet-600 text-white text-[11px] font-bold shrink-0">
+            Update
+          </span>
+        </button>
+      )}
 
       {/* Middle Red Circle: Wallet Card with Top-Up Action (Unchanged) */}
       <div className="rounded-2xl bg-white dark:bg-[#111622] border border-slate-200/80 dark:border-[#1E2638] px-4 py-3.5 flex items-center justify-between gap-3">

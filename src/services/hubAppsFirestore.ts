@@ -28,6 +28,7 @@ import {
   normalizeAccessUsername,
   normalizeWebsiteUrl,
   normalizeWhatsappDigits,
+  sanitizeApkDownloadUrl,
 } from '../utils/storage';
 
 const COLLECTION_PATH = 'hub_apps';
@@ -51,7 +52,13 @@ function encodeVisibilityUrl(settings: HubVisibilitySettings): string {
   const pinnedParam = pinnedList ? `&pinned=${encodeURIComponent(pinnedList)}` : '';
   const waDigits = normalizeWhatsappDigits(settings.supportWhatsappNumber);
   const waParam = waDigits ? `&wa=${encodeURIComponent(waDigits)}` : '';
-  return `https://visibility.mexi.local/?hideAll=${hideAll}&hideFree=${hideFree}&hidePaid=${hidePaid}${pinHash ? `&pinHash=${pinHash}` : ''}${pinnedParam}${waParam}`;
+  const apkVer = (settings.latestApkVersion || '').trim().slice(0, 32);
+  const apkVerParam = apkVer ? `&apkVer=${encodeURIComponent(apkVer)}` : '';
+  const apkUrl = sanitizeApkDownloadUrl(settings.latestApkUrl);
+  const apkUrlParam = apkUrl ? `&apkUrl=${encodeURIComponent(apkUrl)}` : '';
+  const apkNotes = (settings.latestApkNotes || '').trim().slice(0, 220);
+  const apkNotesParam = apkNotes ? `&apkNotes=${encodeURIComponent(apkNotes)}` : '';
+  return `https://visibility.mexi.local/?hideAll=${hideAll}&hideFree=${hideFree}&hidePaid=${hidePaid}${pinHash ? `&pinHash=${pinHash}` : ''}${pinnedParam}${waParam}${apkVerParam}${apkUrlParam}${apkNotesParam}`;
 }
 
 function decodeVisibilityUrl(rawUrl: string): HubVisibilitySettings {
@@ -71,6 +78,9 @@ function decodeVisibilityUrl(rawUrl: string): HubVisibilitySettings {
       paidPasscodeHash: parsed.searchParams.get('pinHash') || '',
       pinnedAppIds,
       supportWhatsappNumber: normalizeWhatsappDigits(parsed.searchParams.get('wa') || ''),
+      latestApkVersion: (parsed.searchParams.get('apkVer') || '').trim().slice(0, 32),
+      latestApkUrl: sanitizeApkDownloadUrl(parsed.searchParams.get('apkUrl') || ''),
+      latestApkNotes: (parsed.searchParams.get('apkNotes') || '').trim().slice(0, 220),
     };
   } catch {
     return { ...DEFAULT_HUB_VISIBILITY };

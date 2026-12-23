@@ -7,6 +7,7 @@ import { AuthGateView } from './components/AuthGateView';
 import { HomeView } from './components/HomeView';
 import { MiniGameView } from './components/MiniGameView';
 import { ProfileView } from './components/ProfileView';
+import { AppUpdateModal } from './components/AppUpdateModal';
 import { AndroidProjectExplorer } from './components/AndroidProjectExplorer';
 import {
   auth,
@@ -55,8 +56,10 @@ import {
   getMexiDeviceId,
   getProfileAccountKey,
   getUserAvatarColor,
+  isApkUpdateAvailable,
   isAppPinRevoked,
   isLifetimeGrant,
+  loadAcknowledgedApkVersion,
   loadAuthHint,
   loadCloudHubSnapshotCache,
   loadCommunitySnapshotCache,
@@ -68,6 +71,8 @@ import {
   normalizeWebsiteUrl,
   removeUnlockedPaidApp,
   resolveUserPasscodeHash,
+  sanitizeApkDownloadUrl,
+  saveAcknowledgedApkVersion,
   saveAuthHint,
   saveCloudHubSnapshotCache,
   saveCommunitySnapshotCache,
@@ -123,6 +128,15 @@ export default function App() {
     return loadProfileForAccount(key, fallback);
   });
   const [mobileCodeOpen, setMobileCodeOpen] = useState(false);
+  const [ackApkVersion, setAckApkVersion] = useState(() => loadAcknowledgedApkVersion());
+  const [dismissedApkSessionVer, setDismissedApkSessionVer] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem('mexi_apk_dismiss_ver_v1') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [forceApkModalOpen, setForceApkModalOpen] = useState(false);
   const [optimisticGoogleUser, setOptimisticGoogleUser] = useState<OptimisticGoogleUser | null>(null);
   const [authGateError, setAuthGateError] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -1124,6 +1138,16 @@ export default function App() {
                   profile={profile}
                   avatarColor={currentAvatarColor}
                   supportWhatsappNumber={hubVisibility.supportWhatsappNumber || ''}
+                  availableApkUpdate={
+                    isApkUpdateAvailable(hubVisibility, ackApkVersion)
+                      ? {
+                          version: (hubVisibility.latestApkVersion || '').trim(),
+                          url: sanitizeApkDownloadUrl(hubVisibility.latestApkUrl),
+                          notes: (hubVisibility.latestApkNotes || '').trim(),
+                        }
+                      : null
+                  }
+                  onOpenApkUpdate={() => setForceApkModalOpen(true)}
                   currentUser={activeUser}
                   isOwner={isOwner}
                   userAccessGrant={currentUserAccess}
@@ -1207,6 +1231,38 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {(() => {
+        const latestVer = (hubVisibility.latestApkVersion || '').trim();
+        const latestUrl = sanitizeApkDownloadUrl(hubVisibility.latestApkUrl);
+        const updateAvailable = isApkUpdateAvailable(hubVisibility, ackApkVersion);
+        const shouldShow =
+          latestVer.length > 0 &&
+          latestUrl.length > 0 &&
+          (forceApkModalOpen || (updateAvailable && dismissedApkSessionVer !== latestVer));
+        if (!shouldShow) return null;
+        return (
+          <AppUpdateModal
+            version={latestVer}
+            downloadUrl={latestUrl}
+            notes={(hubVisibility.latestApkNotes || '').trim()}
+            onDismissLater={() => {
+              setForceApkModalOpen(false);
+              setDismissedApkSessionVer(latestVer);
+              try {
+                sessionStorage.setItem('mexi_apk_dismiss_ver_v1', latestVer);
+              } catch {
+                // Ignore sessionStorage error
+              }
+            }}
+            onMarkUpdated={() => {
+              setForceApkModalOpen(false);
+              saveAcknowledgedApkVersion(latestVer);
+              setAckApkVersion(latestVer);
+            }}
+          />
+        );
+      })()}
     </div>
   );
 }

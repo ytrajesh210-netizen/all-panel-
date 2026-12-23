@@ -22,6 +22,9 @@ export interface HubVisibilitySettings {
   paidPasscodeHash?: string;
   pinnedAppIds?: string[];
   supportWhatsappNumber?: string;
+  latestApkVersion?: string;
+  latestApkUrl?: string;
+  latestApkNotes?: string;
 }
 
 export type AccessDurationUnit = 'minutes' | 'days' | 'months' | 'lifetime';
@@ -158,6 +161,8 @@ declare global {
       startGoogleSignIn?: (webClientId: string) => void;
       prepareGoogleSignIn?: (webClientId: string) => void;
       openExternalUrl?: (url: string) => void;
+      getAppVersionName?: () => string;
+      getAppVersionCode?: () => number;
     };
     __mexiResolveGoogleAuth?: (idToken: string | null, errorMsg: string | null) => void;
     __mexiSetImeBottom?: (bottomPx: number) => void;
