@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Copy,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   KeyRound,
@@ -23,6 +24,7 @@ import {
   UserPlus,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   AccessDurationUnit,
@@ -107,6 +109,25 @@ service cloud.firestore {
 }`;
 
 type AdminTab = 'add_user' | 'users' | 'apps' | 'visibility' | 'whatsapp' | 'update';
+
+const GITHUB_ACTIONS_URL = 'https://github.com/ytrajesh210-netizen/all-panel-/actions';
+const GITHUB_RELEASES_NEW_URL = 'https://github.com/ytrajesh210-netizen/all-panel-/releases/new';
+const GITHUB_LATEST_APK_URL =
+  'https://github.com/ytrajesh210-netizen/all-panel-/releases/latest/download/app-debug.apk';
+
+function openExternalShortcut(url: string): void {
+  if (typeof window !== 'undefined' && typeof window.MexiNative?.openExternalUrl === 'function') {
+    window.MexiNative.openExternalUrl(url);
+    return;
+  }
+  const link = document.createElement('a');
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
 
 interface AdminPanelModalProps {
   ownerEmail: string;
@@ -1860,6 +1881,46 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                   >
                     {hasLiveUpdate ? `Live (${/^v/i.test(liveVer) ? liveVer : `v${liveVer}`})` : 'Not Set'}
                   </span>
+                </div>
+
+                <div className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#282E3D] p-3 space-y-2">
+                  <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Quick Shortcuts
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openExternalShortcut(GITHUB_ACTIONS_URL)}
+                      className="min-h-[38px] px-2.5 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] hover:border-violet-500/50 text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                      1. Open Actions
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openExternalShortcut(GITHUB_RELEASES_NEW_URL)}
+                      className="min-h-[38px] px-2.5 rounded-xl bg-white dark:bg-[#14171F] border border-slate-200 dark:border-[#282E3D] hover:border-violet-500/50 text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      2. Upload Release
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!apkVersionInput.trim()) setApkVersionInput('1.1.0');
+                      setApkUrlInput(GITHUB_LATEST_APK_URL);
+                      if (!apkNotesInput.trim()) {
+                        setApkNotesInput('Camera, Mic, Location & Auto-Update');
+                      }
+                      setErrorMessage(null);
+                      setStatusMessage('Auto-filled latest GitHub Release APK link. Upload the APK in Releases, then tap Publish Update.');
+                    }}
+                    className="w-full min-h-[38px] px-3 rounded-xl bg-violet-600/15 hover:bg-violet-600/25 border border-violet-500/35 text-[11.5px] font-semibold text-violet-600 dark:text-violet-300 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <Zap className="w-3.5 h-3.5 shrink-0" />
+                    3. Auto-Fill Latest GitHub Link
+                  </button>
                 </div>
 
                 <form
