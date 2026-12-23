@@ -284,7 +284,13 @@ class ExternalWebViewActivity : ComponentActivity() {
                     '}' +
                     ' [data-mexi-green-btn="1"] *, [data-mexi-green-btn="1"] svg {' +
                     ' color: #FFFFFF !important;' +
-                    ' fill: currentColor !important;' +
+                    '}' +
+                    ' [data-mexi-green-btn="1"] svg[fill="none"], [data-mexi-green-btn="1"] svg[fill="none"] * {' +
+                    ' fill: none !important;' +
+                    ' stroke: #FFFFFF !important;' +
+                    '}' +
+                    ' [data-mexi-green-btn="1"] svg:not([fill="none"]) {' +
+                    ' fill: #FFFFFF !important;' +
                     '}';
                   (document.head || document.documentElement).appendChild(st);
                 }
@@ -294,8 +300,13 @@ class ExternalWebViewActivity : ComponentActivity() {
                 var tgShortLinkRe = /^(join\s+(our\s+)?telegram(\s+channel)?|telegram(\s+channel)?)\s*[\u2190-\u21ff\u2700-\u27bf\ufe0f]*$/i;
                 var forbiddenTags = { BODY: 1, HTML: 1, MAIN: 1, HEADER: 1, NAV: 1, FOOTER: 1 };
                 var skipTags = { SCRIPT: 1, STYLE: 1, LINK: 1, META: 1, NOSCRIPT: 1, HEAD: 1 };
-                var bannedFocusRe = /\b(join\s+(our\s+)?telegram|telegram\s+channel|developer\s+api|how\s+to\s+watch|how\s+it\s+works|live\s+viewer\s+features|what\s+this\s+tool\s+does|send\s+feedback|buy\s+me\s+a\s+coffee|catppuccin|ros[\u00e9e]\s+pine|made\s+with|independent\s+tool|not\s+affiliated|terms\s+of\s+service|privacy\s+policy|disclaimer)\b/i;
+                var bannedFocusRe = /\b(join\s+(our\s+)?telegram|telegram\s+channel|developer\s+api|how\s+to\s+watch|how\s+it\s+works|live\s+viewer\s+features|what\s+this\s+tool\s+does|send\s+feedback|buy\s+me\s+a\s+coffee|catppuccin|ros[\u00e9e]\s+pine|made\s+with|independent\s+tool|not\s+affiliated|terms\s+of\s+service|privacy\s+policy|disclaimer|anonymous\s*,\s*no\s*login|real\s*chat\s*&\s*gifts|past\s*live\s*replays|enter\s+the\s+username\.)\b/i;
                 var actionBtnRe = /\b(watch\s*live|view\s*stories|view\s*highlights|fetch\s*data|lookup|search|download|analyze|track|check|get\s*info|submit|go)\b/i;
+                var nonActionBtnRe = /\b(developer\s*api|telegram|feedback|api\s*key|copy|paste|clear|history|theme|close|cancel|contact|tools)\b/i;
+                var resultsHintRe = /\b(enter a (tiktok )?username|click fetch data|fetch data|hit watch live|open their live|results|profile|followers|following|likes|bio|stories|highlights|live|replays|chat|gifts|loading|searching|fetching|not found|offline|no live|no stories)\b/i;
+                var enterLabelRe = /^enter\s+(a\s+)?(tiktok\s+)?username\s*:?$/i;
+
+                var activeKeepList = [];
 
                 function cleanText(el) {
                   return (el && (el.innerText || el.textContent) || '').replace(/\s+/g, ' ').trim();
@@ -332,10 +343,31 @@ class ExternalWebViewActivity : ComponentActivity() {
                   return false;
                 }
 
+                function isInsideOrEqual(el, list) {
+                  for (var i = 0; i < list.length; i++) {
+                    var item = list[i];
+                    if (el === item) return true;
+                    if (item && item.contains && item.contains(el)) return true;
+                  }
+                  return false;
+                }
+
+                function containsAny(el, list) {
+                  for (var i = 0; i < list.length; i++) {
+                    var item = list[i];
+                    if (el === item) return true;
+                    if (el && el.contains && el.contains(item)) return true;
+                  }
+                  return false;
+                }
+
                 function setFocusBlur(el) {
                   if (!el || el.nodeType !== 1) return;
                   if (skipTags[el.tagName]) return;
+                  if (el === document.body || el === document.documentElement) return;
                   if (isProtectedKeep(el)) return;
+                  if (isInsideOrEqual(el, activeKeepList)) return;
+                  if (containsAny(el, activeKeepList)) return;
                   if (el.getAttribute('data-mexi-focus-blur') === '1') return;
                   el.setAttribute('data-mexi-focus-blur', '1');
                   el.setAttribute('aria-hidden', 'true');
@@ -386,11 +418,22 @@ class ExternalWebViewActivity : ComponentActivity() {
                   return fallback;
                 }
 
+                function isActionButtonCandidate(btn) {
+                  if (!btn || !isVisible(btn)) return false;
+                  if (btn.closest && btn.closest('header, nav, footer, [role="dialog"], [aria-modal="true"]')) return false;
+                  var bt = cleanText(btn);
+                  if (!bt || bt.length > 36) return false;
+                  if (!actionBtnRe.test(bt)) return false;
+                  if (nonActionBtnRe.test(bt)) return false;
+                  return true;
+                }
+
                 function containsBannedSection(el) {
                   if (!el || el.nodeType !== 1) return false;
                   if (el.tagName === 'HEADER' || el.tagName === 'NAV' || el.tagName === 'FOOTER') return true;
                   var t = cleanText(el);
                   if (!t) return false;
+                  if (enterLabelRe.test(t)) return true;
                   if (bannedFocusRe.test(t) && t.length > 10) return true;
                   if (/^\s*faq\s*$/i.test(t)) return true;
                   if (el.querySelector && el.querySelector('textarea')) return true;
@@ -403,171 +446,210 @@ class ExternalWebViewActivity : ComponentActivity() {
                   var meta = ((el.id || '') + ' ' + (el.className || '')).toString().toLowerCase();
                   if (/(^|[\s_-])(ad|ads|adsense|adslot|advert|banner-ad|sponsor|glia|gliastudios)([\s_-]|$)/i.test(meta)) return true;
                   if (el.tagName === 'INS' && el.className && el.className.toString().indexOf('adsbygoogle') !== -1) return true;
+                  if (el.hasAttribute && (el.hasAttribute('data-google-query-id') || el.hasAttribute('data-ad-client') || el.hasAttribute('data-ad-slot'))) return true;
+                  if (el.tagName === 'IFRAME') {
+                    var src = (el.getAttribute('src') || '').toLowerCase();
+                    if (src.indexOf('doubleclick') !== -1 || src.indexOf('googlesyndication') !== -1 || src.indexOf('adservice') !== -1 || src.indexOf('gliastudios') !== -1) return true;
+                  }
+                  if (el.querySelector && el.querySelector('ins.adsbygoogle, [data-google-query-id], iframe[src*="doubleclick" i], iframe[src*="googlesyndication" i]')) {
+                    var qt = cleanText(el);
+                    if (!qt || qt.length < 260) return true;
+                  }
                   var t = cleanText(el);
-                  if (t && (/\|\s*ad\s*$/i.test(t) || /powered\s+by\s+gliastudios/i.test(t))) return true;
+                  if (t && (/\|\s*ad\b/i.test(t) || /powered\s+by\s+gliastudios/i.test(t) || /google\s+ai\s+studio/i.test(t))) return true;
+                  return false;
+                }
+
+                function isApiKeyRowEl(el) {
+                  if (!el || el.nodeType !== 1) return false;
+                  var t = cleanText(el);
+                  if (!t || t.length > 120) return false;
+                  return /api\s*key/i.test(t) && !/developer\s*api/i.test(t);
+                }
+
+                function isResultsBoxEl(el) {
+                  if (!el || el.nodeType !== 1) return false;
+                  if (isAdElement(el) || containsBannedSection(el)) return false;
+                  if (el.querySelector && el.querySelector('video, canvas')) return true;
+                  var t = cleanText(el);
+                  if (t && resultsHintRe.test(t)) return true;
+                  var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+                  if (r && r.height >= 100 && r.width >= 180) return true;
                   return false;
                 }
 
                 function runOmarThingFocusBlur() {
                   var input = findBestInput();
                   if (!input) {
+                    activeKeepList = [];
                     return false;
                   }
 
+                  var inputRawRect = input.getBoundingClientRect();
+                  var actionBtn = null;
+                  var allBtns = document.querySelectorAll('button, [role="button"]');
+                  var bestScore = 99999;
+                  for (var bi = 0; bi < allBtns.length; bi++) {
+                    var btn = allBtns[bi];
+                    if (!isActionButtonCandidate(btn)) continue;
+                    if (btn.contains && btn.contains(input)) continue;
+                    var br = btn.getBoundingClientRect();
+                    var vGap = br.top - inputRawRect.bottom;
+                    var sameRow = Math.abs(br.top - inputRawRect.top) < 60 && br.left >= inputRawRect.left - 12;
+                    var stackedBelow = br.top >= inputRawRect.top - 12 && vGap >= -80 && vGap < 260;
+                    if (!sameRow && !stackedBelow) continue;
+                    var score = sameRow ? Math.abs(br.left - inputRawRect.right) : (Math.max(0, vGap) + 40);
+                    if (score < bestScore) {
+                      bestScore = score;
+                      actionBtn = btn;
+                    }
+                  }
+
+                  // Climb from <input> to include its prefix (@/search icon) and trailing history/paste buttons,
+                  // stopping before the action button, any banned section, or the "ENTER USERNAME" label.
                   var inputBlock = input;
                   var cur = input.parentElement;
-                  for (var d = 0; d < 4 && cur && cur !== document.body; d++) {
+                  for (var d = 0; d < 4 && cur && cur !== document.body && cur !== document.documentElement; d++) {
+                    if (actionBtn && cur.contains && cur.contains(actionBtn)) break;
+                    if (containsBannedSection(cur)) break;
                     var txt = cleanText(cur);
-                    var hasBtn = false;
-                    var btns = cur.querySelectorAll('button, [role="button"]');
-                    for (var b = 0; b < btns.length; b++) {
-                      var bTxt = cleanText(btns[b]);
-                      if (bTxt && bTxt.length > 4 && actionBtnRe.test(bTxt)) {
-                        hasBtn = true;
+                    if (txt && txt.length > 80) break;
+                    var r = cur.getBoundingClientRect ? cur.getBoundingClientRect() : null;
+                    if (r && r.height > 96) break;
+                    var hasOtherAction = false;
+                    var subBtns = cur.querySelectorAll ? cur.querySelectorAll('button, [role="button"]') : [];
+                    for (var sb = 0; sb < subBtns.length; sb++) {
+                      if (isActionButtonCandidate(subBtns[sb])) {
+                        hasOtherAction = true;
                         break;
                       }
                     }
-                    if (hasBtn || containsBannedSection(cur) || (txt && txt.length > 80)) {
-                      break;
-                    }
-                    var r = cur.getBoundingClientRect ? cur.getBoundingClientRect() : null;
-                    if (r && r.height > 110) break;
+                    if (hasOtherAction) break;
                     inputBlock = cur;
                     cur = cur.parentElement;
-                  }
-
-                  var actionBtn = null;
-                  var allBtns = document.querySelectorAll('button, [role="button"]');
-                  var inputRect = inputBlock.getBoundingClientRect();
-                  var bestDist = 99999;
-                  for (var bi = 0; bi < allBtns.length; bi++) {
-                    var btn = allBtns[bi];
-                    if (!isVisible(btn)) continue;
-                    if (inputBlock.contains(btn)) continue;
-                    if (btn.closest && btn.closest('header, nav, footer, [role="dialog"], [aria-modal="true"]')) continue;
-                    var bt = cleanText(btn);
-                    if (!bt || bt.length > 36 || !actionBtnRe.test(bt)) continue;
-                    if (/developer\s*api|telegram|feedback/i.test(bt)) continue;
-                    var br = btn.getBoundingClientRect();
-                    var dist = br.top - inputRect.bottom;
-                    if (dist >= -20 && dist < 240 && Math.abs(dist) < bestDist) {
-                      bestDist = Math.abs(dist);
-                      actionBtn = btn;
-                    }
                   }
 
                   var keepList = [];
                   function addKeep(node) {
                     if (!node || node.nodeType !== 1) return;
+                    if (node === document.body || node === document.documentElement) return;
                     if (keepList.indexOf(node) === -1) keepList.push(node);
                   }
 
-                  var container = null;
+                  addKeep(inputBlock);
+                  if (actionBtn) addKeep(actionBtn);
+
+                  // Find the highest single-row wrapper containing inputBlock (+ actionBtn if present)
+                  // without capturing unrelated headings/results above or below.
+                  var rowAnchor = inputBlock;
                   if (actionBtn) {
                     var p = inputBlock;
                     while (p && p !== document.body && p !== document.documentElement) {
-                      if (p.contains(actionBtn)) {
-                        container = p;
+                      if (p.contains && p.contains(actionBtn)) {
+                        rowAnchor = p;
                         break;
                       }
                       p = p.parentElement;
                     }
-                  } else {
-                    container = inputBlock.parentElement;
                   }
 
-                  if (container && container !== document.body && container !== document.documentElement) {
-                    var children = container.children;
-                    var inputIdx = -1;
-                    var actionIdx = -1;
-                    for (var ci = 0; ci < children.length; ci++) {
-                      var ch = children[ci];
-                      if (ch === inputBlock || ch.contains(inputBlock)) inputIdx = ci;
-                      if (actionBtn && (ch === actionBtn || ch.contains(actionBtn))) actionIdx = ci;
-                    }
-
-                    if (inputIdx !== -1) {
-                      var startIdx = inputIdx;
-                      var endIdx = actionIdx !== -1 ? actionIdx : inputIdx;
-                      addKeep(children[startIdx]);
-                      if (actionIdx !== -1) addKeep(children[actionIdx]);
-
-                      var scannedAfter = 0;
-                      for (var k = endIdx + 1; k < children.length && scannedAfter < 4; k++) {
-                        var sib = children[k];
-                        if (skipTags[sib.tagName]) continue;
-                        if (isAdElement(sib) || containsBannedSection(sib)) break;
-                        var stTxt = cleanText(sib);
-                        var isApiRow = stTxt && /api\s*key/i.test(stTxt) && stTxt.length <= 90;
-                        var isResultBox =
-                          (sib.querySelector && sib.querySelector('video, canvas, svg, img')) ||
-                          (stTxt && /enter a (tiktok )?username|fetch data|hit watch live|results|profile|stories|highlights|live/i.test(stTxt)) ||
-                          (sib.getBoundingClientRect && sib.getBoundingClientRect().height >= 120);
-                        if (isApiRow) {
-                          addKeep(sib);
-                          scannedAfter++;
-                          continue;
-                        }
-                        if (isResultBox) {
-                          addKeep(sib);
-                          break;
-                        }
+                  // Scan siblings right after rowAnchor (walking up if rowAnchor is tightly wrapped
+                  // with no next sibling yet) to keep the optional API key row and main results/player box.
+                  var foundResults = false;
+                  var scanAnchor = rowAnchor;
+                  for (var up = 0; up < 4 && scanAnchor && scanAnchor !== document.body && scanAnchor !== document.documentElement && !foundResults; up++) {
+                    var sib = scanAnchor.nextElementSibling;
+                    var steps = 0;
+                    while (sib && steps < 5) {
+                      if (skipTags[sib.tagName]) {
+                        sib = sib.nextElementSibling;
+                        continue;
+                      }
+                      if (isAdElement(sib) || containsBannedSection(sib)) {
+                        foundResults = true;
                         break;
                       }
-
-                      if (scannedAfter === 0 && keepList.length <= 2) {
-                        var fallbackSib = container.nextElementSibling;
-                        if (fallbackSib && !skipTags[fallbackSib.tagName] && !isAdElement(fallbackSib) && !containsBannedSection(fallbackSib)) {
-                          var ft = cleanText(fallbackSib);
-                          if (/api\s*key/i.test(ft) && ft.length <= 90) {
-                            addKeep(fallbackSib);
-                            var afterApi = fallbackSib.nextElementSibling;
-                            if (afterApi && !skipTags[afterApi.tagName] && !isAdElement(afterApi) && !containsBannedSection(afterApi)) {
-                              addKeep(afterApi);
-                            }
-                          } else {
-                            addKeep(fallbackSib);
-                          }
-                        }
+                      var sTxt = cleanText(sib);
+                      var sRect = sib.getBoundingClientRect ? sib.getBoundingClientRect() : null;
+                      if (!sTxt && sRect && sRect.height < 40 && !(sib.querySelector && sib.querySelector('video, canvas, img, svg'))) {
+                        sib = sib.nextElementSibling;
+                        steps++;
+                        continue;
                       }
-                    } else {
-                      addKeep(inputBlock);
-                      if (actionBtn) addKeep(actionBtn);
+                      if (isApiKeyRowEl(sib)) {
+                        addKeep(sib);
+                        sib = sib.nextElementSibling;
+                        steps++;
+                        continue;
+                      }
+                      if (isResultsBoxEl(sib)) {
+                        addKeep(sib);
+                        foundResults = true;
+                        break;
+                      }
+                      // Stop on any unknown section right after the control row so we don't leak unrelated content.
+                      break;
                     }
-                  } else {
-                    addKeep(inputBlock);
-                    if (actionBtn) addKeep(actionBtn);
+                    if (!foundResults) {
+                      if (scanAnchor.parentElement && scanAnchor.parentElement !== document.body && !containsBannedSection(scanAnchor.parentElement)) {
+                        scanAnchor = scanAnchor.parentElement;
+                      } else {
+                        break;
+                      }
+                    }
                   }
 
-                  var allPrev = document.querySelectorAll('[data-mexi-focus-blur="1"]');
-                  for (var pi = 0; pi < allPrev.length; pi++) {
-                    clearFocusBlur(allPrev[pi]);
-                  }
-
+                  activeKeepList = keepList;
                   if (keepList.length === 0) return false;
 
+                  // Collect strict ANCESTORS only (NEVER include keepList items themselves!),
+                  // otherwise children INSIDE inputBlock / actionBtn / resultsBox would get blurred.
                   var ancestorKeep = [];
                   for (var ki = 0; ki < keepList.length; ki++) {
-                    var node = keepList[ki];
-                    while (node && node !== document.documentElement) {
-                      if (ancestorKeep.indexOf(node) === -1) ancestorKeep.push(node);
-                      node = node.parentElement;
+                    var ancNode = keepList[ki].parentElement;
+                    while (ancNode && ancNode !== document.documentElement) {
+                      if (ancestorKeep.indexOf(ancNode) === -1) ancestorKeep.push(ancNode);
+                      ancNode = ancNode.parentElement;
                     }
                   }
 
+                  var toBlur = [];
+                  function markBlur(node) {
+                    if (!node || node.nodeType !== 1) return;
+                    if (skipTags[node.tagName]) return;
+                    if (node === document.body || node === document.documentElement) return;
+                    if (isProtectedKeep(node)) return;
+                    if (ancestorKeep.indexOf(node) !== -1) return;
+                    if (isInsideOrEqual(node, keepList)) return;
+                    if (containsAny(node, keepList)) return;
+                    if (toBlur.indexOf(node) === -1) toBlur.push(node);
+                  }
+
+                  // Blur every sibling branch along the ancestor spine.
                   for (var ai = 0; ai < ancestorKeep.length; ai++) {
                     var anc = ancestorKeep[ai];
-                    if (anc === document.documentElement) continue;
                     var sibs = anc.children;
                     if (!sibs) continue;
                     for (var si = 0; si < sibs.length; si++) {
-                      var child = sibs[si];
-                      if (skipTags[child.tagName]) continue;
-                      if (isProtectedKeep(child)) continue;
-                      if (ancestorKeep.indexOf(child) !== -1) continue;
-                      if (keepList.indexOf(child) !== -1) continue;
-                      setFocusBlur(child);
+                      markBlur(sibs[si]);
                     }
+                  }
+
+                  // Explicitly blur any fixed/sticky ad overlays or top-level chrome not in the spine.
+                  var extraAds = document.querySelectorAll('header, nav, footer, ins.adsbygoogle, [data-google-query-id], [class*="glia" i], [id*="glia" i]');
+                  for (var ea = 0; ea < extraAds.length; ea++) {
+                    markBlur(extraAds[ea]);
+                  }
+
+                  // Diff-apply blur so kept content (and already-blurred elements) never flicker.
+                  var prevBlurred = document.querySelectorAll('[data-mexi-focus-blur="1"]');
+                  for (var pi = 0; pi < prevBlurred.length; pi++) {
+                    if (toBlur.indexOf(prevBlurred[pi]) === -1) {
+                      clearFocusBlur(prevBlurred[pi]);
+                    }
+                  }
+                  for (var ni = 0; ni < toBlur.length; ni++) {
+                    setFocusBlur(toBlur[ni]);
                   }
 
                   return true;
@@ -644,7 +726,7 @@ class ExternalWebViewActivity : ComponentActivity() {
                     var t = cleanText(btn);
                     if (!t || t.length > 40) continue;
                     if (!actionBtnRe.test(t)) continue;
-                    if (/developer\s*api|telegram|feedback/i.test(t)) continue;
+                    if (nonActionBtnRe.test(t)) continue;
                     if (btn.getAttribute('data-mexi-green-btn') !== '1') {
                       btn.setAttribute('data-mexi-green-btn', '1');
                       btn.style.setProperty('background', '#10B981', 'important');

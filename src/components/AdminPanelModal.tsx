@@ -1908,11 +1908,12 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      if (!apkVersionInput.trim() || apkVersionInput.trim() === '1.1.0') {
-                        setApkVersionInput('1.1.1');
+                      const currentVer = apkVersionInput.trim();
+                      if (!currentVer || currentVer === '1.1.0' || currentVer === '1.1.1' || currentVer === '1.1.2') {
+                        setApkVersionInput('1.1.3');
                       }
                       setApkUrlInput(GITHUB_LATEST_APK_URL);
-                      setApkNotesInput('Join Telegram links & cards blurred inside apps');
+                      setApkNotesInput('Fixed focus blur on TikTok tools, green buttons & clean input text');
                       setErrorMessage(null);
                       setStatusMessage('Auto-filled latest GitHub Release APK link. Upload the APK in Releases, then tap Publish Update.');
                     }}
