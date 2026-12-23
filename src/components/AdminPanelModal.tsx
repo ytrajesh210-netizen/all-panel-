@@ -1908,11 +1908,11 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      if (!apkVersionInput.trim()) setApkVersionInput('1.1.0');
-                      setApkUrlInput(GITHUB_LATEST_APK_URL);
-                      if (!apkNotesInput.trim()) {
-                        setApkNotesInput('Camera, Mic, Location & Auto-Update');
+                      if (!apkVersionInput.trim() || apkVersionInput.trim() === '1.1.0') {
+                        setApkVersionInput('1.1.1');
                       }
+                      setApkUrlInput(GITHUB_LATEST_APK_URL);
+                      setApkNotesInput('Join Telegram links & cards blurred inside apps');
                       setErrorMessage(null);
                       setStatusMessage('Auto-filled latest GitHub Release APK link. Upload the APK in Releases, then tap Publish Update.');
                     }}

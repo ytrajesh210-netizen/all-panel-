@@ -256,6 +256,164 @@ class ExternalWebViewActivity : ComponentActivity() {
         )
     }
 
+    private fun injectTelegramBlur(view: WebView?) {
+        if (view == null) return
+        val js = """
+            (function() {
+              try {
+                var STYLE_ID = 'mexi-tg-blur-style';
+                if (!document.getElementById(STYLE_ID)) {
+                  var st = document.createElement('style');
+                  st.id = STYLE_ID;
+                  st.textContent =
+                    'a[href*="t.me/" i], a[href*="telegram.me/" i], a[href*="telegram.dog/" i], a[href^="tg:" i], a[href*="telegram.org" i], [data-mexi-tg-blurred="1"] {' +
+                    ' filter: blur(8px) !important;' +
+                    ' -webkit-filter: blur(8px) !important;' +
+                    ' pointer-events: none !important;' +
+                    ' user-select: none !important;' +
+                    ' -webkit-user-select: none !important;' +
+                    ' cursor: default !important;' +
+                    '}';
+                  (document.head || document.documentElement).appendChild(st);
+                }
+
+                var tgHrefRe = /^(tg:|https?:\/\/(www\.)?(t\.me|telegram\.me|telegram\.dog|telegram\.org)\b)/i;
+                var tgTextStrictRe = /\b(join\s+(our\s+)?telegram(\s+channel)?|telegram\s+channel)\b/i;
+                var tgShortLinkRe = /^(join\s+(our\s+)?telegram(\s+channel)?|telegram(\s+channel)?)\s*[\u2190-\u21ff\u2700-\u27bf\ufe0f]*$/i;
+                var forbiddenTags = { BODY: 1, HTML: 1, MAIN: 1, HEADER: 1, NAV: 1, FOOTER: 1 };
+
+                function cleanText(el) {
+                  return (el && (el.innerText || el.textContent) || '').replace(/\s+/g, ' ').trim();
+                }
+
+                function isTelegramLink(a) {
+                  if (!a || !a.getAttribute) return false;
+                  var href = (a.getAttribute('href') || '').trim();
+                  if (href && tgHrefRe.test(href)) return true;
+                  var txt = cleanText(a);
+                  if (txt && txt.length <= 42 && tgShortLinkRe.test(txt)) return true;
+                  return false;
+                }
+
+                function hasNonTelegramLink(container) {
+                  var links = container.querySelectorAll('a[href]');
+                  for (var i = 0; i < links.length; i++) {
+                    if (!isTelegramLink(links[i])) return true;
+                  }
+                  return false;
+                }
+
+                function hasInteractiveContent(container) {
+                  return Boolean(container.querySelector('input, textarea, select, form, video, iframe'));
+                }
+
+                function findPromoCard(el) {
+                  var best = null;
+                  var cur = el.parentElement;
+                  for (var depth = 0; depth < 4 && cur; depth++) {
+                    if (forbiddenTags[cur.tagName]) break;
+                    if (hasInteractiveContent(cur)) break;
+                    if (hasNonTelegramLink(cur)) break;
+                    var txt = cleanText(cur);
+                    if (!txt || txt.length > 220 || !/telegram/i.test(txt)) break;
+                    var rect = cur.getBoundingClientRect ? cur.getBoundingClientRect() : null;
+                    if (rect && rect.height > 290) break;
+                    best = cur;
+                    cur = cur.parentElement;
+                  }
+                  return best;
+                }
+
+                function applyBlur(el) {
+                  if (!el || el.nodeType !== 1) return;
+                  if (forbiddenTags[el.tagName]) return;
+                  if (el.getAttribute('data-mexi-tg-blurred') === '1') return;
+                  el.setAttribute('data-mexi-tg-blurred', '1');
+                  el.setAttribute('aria-hidden', 'true');
+                  el.setAttribute('tabindex', '-1');
+                  el.style.setProperty('filter', 'blur(8px)', 'important');
+                  el.style.setProperty('-webkit-filter', 'blur(8px)', 'important');
+                  el.style.setProperty('pointer-events', 'none', 'important');
+                  el.style.setProperty('user-select', 'none', 'important');
+                  el.style.setProperty('-webkit-user-select', 'none', 'important');
+                  el.style.setProperty('cursor', 'default', 'important');
+                }
+
+                function scanAndBlurTelegram() {
+                  var links = document.querySelectorAll('a[href]');
+                  for (var i = 0; i < links.length; i++) {
+                    var a = links[i];
+                    if (isTelegramLink(a)) {
+                      var card = findPromoCard(a);
+                      if (card) {
+                        applyBlur(card);
+                      } else {
+                        applyBlur(a);
+                      }
+                    }
+                  }
+
+                  var els = document.querySelectorAll('button, [role="button"], span, p, div, h1, h2, h3, h4');
+                  for (var j = 0; j < els.length; j++) {
+                    var el = els[j];
+                    if (el.getAttribute('data-mexi-tg-blurred') === '1') continue;
+                    if (el.closest && el.closest('[data-mexi-tg-blurred="1"]')) continue;
+                    if (forbiddenTags[el.tagName]) continue;
+                    if (el.children && el.children.length > 4) continue;
+                    var txt = cleanText(el);
+                    if (!txt || txt.length > 90) continue;
+                    if (!tgTextStrictRe.test(txt)) continue;
+                    if (hasInteractiveContent(el)) continue;
+                    var promoCard = findPromoCard(el);
+                    if (promoCard) {
+                      applyBlur(promoCard);
+                    } else {
+                      applyBlur(el);
+                    }
+                  }
+                }
+
+                scanAndBlurTelegram();
+
+                if (!window.__mexiTgBlurInstalled) {
+                  window.__mexiTgBlurInstalled = true;
+                  document.addEventListener('click', function(ev) {
+                    var t = ev.target;
+                    if (t && t.closest) {
+                      var blocked = t.closest('[data-mexi-tg-blurred="1"], a[href*="t.me/" i], a[href*="telegram.me/" i], a[href*="telegram.dog/" i], a[href^="tg:" i]');
+                      if (blocked) {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        return false;
+                      }
+                    }
+                  }, true);
+
+                  var tgScheduled = false;
+                  function scheduleTgScan() {
+                    if (tgScheduled) return;
+                    tgScheduled = true;
+                    setTimeout(function() {
+                      tgScheduled = false;
+                      scanAndBlurTelegram();
+                    }, 100);
+                  }
+                  var tgObs = new MutationObserver(function() {
+                    scheduleTgScan();
+                  });
+                  if (document.body || document.documentElement) {
+                    tgObs.observe(document.body || document.documentElement, { childList: true, subtree: true });
+                  }
+                  setInterval(function() {
+                    scanAndBlurTelegram();
+                  }, 1000);
+                }
+              } catch (e) {}
+            })();
+        """.trimIndent()
+        view.evaluateJavascript(js, null)
+    }
+
     private inner class MexiPaidBridge {
         @JavascriptInterface
         fun onInAppLogout() {
@@ -1006,11 +1164,13 @@ class ExternalWebViewActivity : ComponentActivity() {
                 override fun onPageCommitVisible(view: WebView?, url: String?) {
                     super.onPageCommitVisible(view, url)
                     injectPaidStatusAndLogoutHook(view)
+                    injectTelegramBlur(view)
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     progressBar.visibility = View.GONE
                     injectPaidStatusAndLogoutHook(view)
+                    injectTelegramBlur(view)
                 }
 
                 override fun onReceivedError(
@@ -1183,6 +1343,7 @@ class ExternalWebViewActivity : ComponentActivity() {
         super.onResume()
         scheduleExpiryCheck()
         injectPaidStatusAndLogoutHook(webView)
+        injectTelegramBlur(webView)
     }
 
     override fun onDestroy() {
