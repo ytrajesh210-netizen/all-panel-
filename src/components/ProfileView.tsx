@@ -293,9 +293,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       );
     }
 
+    if (!isOwner) {
+      return null;
+    }
+
     return (
       <div className="inline-flex items-center justify-center px-4 py-1.5 rounded-full bg-slate-200/70 dark:bg-[#141923] border border-slate-300/60 dark:border-[#242C3D] text-xs font-medium text-slate-600 dark:text-slate-400">
-        {isOwner ? 'OWNER ACCOUNT' : `FREE USER · ${handleSlug}`}
+        OWNER ACCOUNT
       </div>
     );
   };
@@ -590,29 +594,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <BadgeCheck className="w-5 h-5 text-[#38BDF8] shrink-0" />
         </div>
 
-        <div className="mt-1 flex items-center justify-center gap-1.5">
+        <div className="mt-1 flex items-center justify-center">
           <span className="text-xs text-slate-500 dark:text-slate-400">{handleSlug}</span>
-          <button
-            type="button"
-            onClick={handleCopyUsername}
-            aria-label={`Copy username ${handleSlug}`}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-200/70 dark:bg-[#171E2E] hover:bg-slate-300/70 dark:hover:bg-[#1F293D] text-[10.5px] font-semibold text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
-          >
-            {copiedUsername ? (
-              <>
-                <Check className="w-3 h-3 text-emerald-400" />
-                Copied
-              </>
-            ) : (
-              <>
-                <Copy className="w-3 h-3" />
-                Copy
-              </>
-            )}
-          </button>
         </div>
 
-        <div className="mt-3">{renderAccountStatusPill()}</div>
+        {(() => {
+          const statusPill = renderAccountStatusPill();
+          return statusPill ? <div className="mt-3">{statusPill}</div> : null;
+        })()}
       </div>
 
       {/* Top Red Circle: 3-Column Social Stats Bar (Followers | Following | Friends) */}

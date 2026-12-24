@@ -129,13 +129,6 @@ export default function App() {
   });
   const [mobileCodeOpen, setMobileCodeOpen] = useState(false);
   const [ackApkVersion, setAckApkVersion] = useState(() => loadAcknowledgedApkVersion());
-  const [dismissedApkSessionVer, setDismissedApkSessionVer] = useState<string>(() => {
-    try {
-      return sessionStorage.getItem('mexi_apk_dismiss_ver_v1') || '';
-    } catch {
-      return '';
-    }
-  });
   const [forceApkModalOpen, setForceApkModalOpen] = useState(false);
   const [optimisticGoogleUser, setOptimisticGoogleUser] = useState<OptimisticGoogleUser | null>(null);
   const [authGateError, setAuthGateError] = useState<string | null>(null);
@@ -1235,12 +1228,7 @@ export default function App() {
       {(() => {
         const latestVer = (hubVisibility.latestApkVersion || '').trim();
         const latestUrl = sanitizeApkDownloadUrl(hubVisibility.latestApkUrl);
-        const updateAvailable = isApkUpdateAvailable(hubVisibility, ackApkVersion);
-        const shouldShow =
-          latestVer.length > 0 &&
-          latestUrl.length > 0 &&
-          (forceApkModalOpen || (updateAvailable && dismissedApkSessionVer !== latestVer));
-        if (!shouldShow) return null;
+        if (!forceApkModalOpen || !latestVer || !latestUrl) return null;
         return (
           <AppUpdateModal
             version={latestVer}
@@ -1248,12 +1236,6 @@ export default function App() {
             notes={(hubVisibility.latestApkNotes || '').trim()}
             onDismissLater={() => {
               setForceApkModalOpen(false);
-              setDismissedApkSessionVer(latestVer);
-              try {
-                sessionStorage.setItem('mexi_apk_dismiss_ver_v1', latestVer);
-              } catch {
-                // Ignore sessionStorage error
-              }
             }}
             onMarkUpdated={() => {
               setForceApkModalOpen(false);

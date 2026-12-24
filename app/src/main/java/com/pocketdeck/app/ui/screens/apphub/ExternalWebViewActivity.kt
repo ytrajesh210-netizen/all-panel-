@@ -302,6 +302,7 @@ class ExternalWebViewActivity : ComponentActivity() {
                     ' background-image: none !important;' +
                     ' border: 1px solid #059669 !important;' +
                     ' color: #FFFFFF !important;' +
+                    ' gap: 8px !important;' +
                     ' box-shadow: 0 6px 18px rgba(16, 185, 129, 0.28) !important;' +
                     '}' +
                     '[data-mexi-accent-btn="1"] *, [data-mexi-accent-btn="1"] svg { color: #FFFFFF !important; }' +
@@ -354,7 +355,7 @@ class ExternalWebViewActivity : ComponentActivity() {
                 var tgHrefRe = /^(tg:|https?:\/\/(www\.)?(t\.me|telegram\.me|telegram\.dog|telegram\.org)\b)/i;
                 var devApiRe = /^developer\s+api$/i;
                 var navApiRe = /^api$/i;
-                var apiKeyHintRe = /(have\s+an\s+api\s+key|unlock\s+unlimited\s+viewing)/i;
+                var apiKeyHintRe = /(have\s+an\s+api\s+key|unlock\s+unlimited\s+viewing|see\s+up\s+to\s+100\s+lives)/i;
                 var headingFullRe = /omar[\s-]*thing\s+user\s+finder/ig;
                 var liveBrandRe = /omar[\s-]*thing\s*\/\s*live/ig;
                 var headingBrandRe = /omar[\s-]*thing/ig;
@@ -426,17 +427,38 @@ class ExternalWebViewActivity : ComponentActivity() {
                     }
                   }
 
-                  // Hide "have an API key? unlock unlimited viewing" row below watch live button
-                  var keyEls = document.querySelectorAll('a, button, [role="button"], p, div, span');
+                  // Hide "have an API key? unlock unlimited viewing" and "see up to 100 LIVEs" rows,
+                  // even if the row wraps a hidden/collapsible API-key <input>.
+                  var mainInput = findMainInput();
+                  var keyEls = document.querySelectorAll('details, summary, a, button, [role="button"], label, p, div, span');
                   for (var ki = 0; ki < keyEls.length; ki++) {
                     var kel = keyEls[ki];
                     if (kel.getAttribute('data-mexi-hidden') === '1') continue;
                     if (kel.closest && kel.closest('[data-mexi-hidden="1"]')) continue;
-                    if (skipTags[kel.tagName] || isProtected(kel)) continue;
+                    if (skipTags[kel.tagName]) continue;
+                    if (kel.id === 'mexi-paid-status-wrap') continue;
+                    if (kel.closest && kel.closest('#mexi-paid-status-wrap, [role="dialog"], [aria-modal="true"]')) continue;
+                    if (mainInput && kel.contains && kel.contains(mainInput)) continue;
+                    if (kel.querySelector && kel.querySelector('h1, video, canvas')) continue;
                     var kt = cleanText(kel);
-                    if (!kt || kt.length > 120) continue;
-                    if (apiKeyHintRe.test(kt)) {
-                      hideWithEmptyWrapper(kel);
+                    if (!kt || kt.length > 140) continue;
+                    if (!apiKeyHintRe.test(kt)) continue;
+                    if (liveContentKeepRe.test(kt) || /\bto\s+watch\b|\bchat\s*[-–—]\s*@/i.test(kt)) continue;
+                    var target = kel;
+                    var base = kt.toLowerCase();
+                    var par = kel.parentElement;
+                    for (var d = 0; d < 3 && par && par !== document.body && par !== document.documentElement; d++) {
+                      if (skipTags[par.tagName]) break;
+                      if (mainInput && par.contains && par.contains(mainInput)) break;
+                      if (par.querySelector && par.querySelector('h1, video, canvas')) break;
+                      var pt = cleanText(par).toLowerCase();
+                      if (pt !== base) break;
+                      target = par;
+                      par = par.parentElement;
+                    }
+                    if (target.getAttribute('data-mexi-hidden') !== '1') {
+                      target.setAttribute('data-mexi-hidden', '1');
+                      target.style.setProperty('display', 'none', 'important');
                     }
                   }
                 }
@@ -637,7 +659,7 @@ class ExternalWebViewActivity : ComponentActivity() {
                   }
                 }
 
-                var bottomSectionRe = /\b(what\s+this\s+tool\s+does|send\s+feedback|buy\s+me\s+a\s+coffee|powered\s+by\s+klujo|how\s+well\s+do\s+you\s+know|this\s+site\s+is\s+an\s+independent\s+tool|all\s+rights\s+reserved|la\s+revue\s+des\s+m[\u00e9e]tiers|mugglenet)\b|\|\s*ad\b/i;
+                var bottomSectionRe = /\b(what\s+this\s+tool\s+does|how\s+to\s+watch\s+a\s+tiktok\s+live|live\s+viewer\s+features|send\s+feedback|buy\s+me\s+a\s+coffee|powered\s+by\s+klujo|how\s+well\s+do\s+you\s+know|this\s+site\s+is\s+an\s+independent\s+tool|all\s+rights\s+reserved|la\s+revue\s+des\s+m[\u00e9e]tiers|mugglenet|do\s+i\s+need\s+an\s+account\s+to\s+use\s+it|what\s+information\s+does\s+it\s+show|where\s+does\s+the\s+data\s+come\s+from|is\s+it\s+free\?)\b|\|\s*ad\b/i;
 
                 function findMainInput() {
                   var inputs = document.querySelectorAll('input');
@@ -709,68 +731,63 @@ class ExternalWebViewActivity : ComponentActivity() {
                   return null;
                 }
 
-                function isProtectedBelow(el, mainInput, resultsBox) {
+                var liveContentKeepRe = /\b(past\s+lives|waiting\s+for\s+gifts|free\s+time\s+left|loading\s+past|show\s+all\s+\d+\s+lives|watching|joined|fullscreen|buffer|export)\b/i;
+
+                function hasProtectedLiveContent(el, mainInput, resultsBox) {
                   if (!el || el.nodeType !== 1) return true;
                   if (skipTags[el.tagName]) return true;
                   if (el.id === 'mexi-paid-status-wrap') return true;
                   if (el.closest && el.closest('#mexi-paid-status-wrap, [role="dialog"], [aria-modal="true"]')) return true;
                   if (mainInput && el.contains && el.contains(mainInput)) return true;
                   if (resultsBox && el.contains && el.contains(resultsBox)) return true;
-                  if (el.querySelector && el.querySelector('h1')) return true;
-                  // Keep floating theme gear button if it sits outside the main content flow
-                  if (el.tagName === 'BUTTON' && (!cleanText(el) || /theme/i.test(cleanText(el)))) return true;
+                  if (el.querySelector && el.querySelector('h1, video, canvas, audio')) return true;
+                  var t = cleanText(el);
+                  if (t && liveContentKeepRe.test(t) && !bottomSectionRe.test(t)) return true;
+                  if (t && /\bchat\s*[-–—]\s*@/i.test(t)) return true;
                   return false;
-                }
-
-                function hideElBelow(el, mainInput, resultsBox) {
-                  if (isProtectedBelow(el, mainInput, resultsBox)) return;
-                  if (el.getAttribute('data-mexi-hidden') === '1') return;
-                  el.setAttribute('data-mexi-hidden', '1');
-                  el.style.setProperty('display', 'none', 'important');
                 }
 
                 function hideBelowResults() {
                   var mainInput = findMainInput();
                   var resultsBox = findResultsBox(mainInput);
 
-                  if (resultsBox) {
-                    var node = resultsBox;
-                    while (node && node !== document.documentElement) {
-                      var sib = node.nextElementSibling;
-                      while (sib) {
-                        hideElBelow(sib, mainInput, resultsBox);
-                        sib = sib.nextElementSibling;
-                      }
-                      node = node.parentElement;
-                    }
+                  // Explicitly hide ONLY known unwanted bottom/ad/info/footer sections.
+                  // NEVER blindly hide siblings after resultsBox, so dynamic LIVE player,
+                  // CHAT, GIFTS, and PAST LIVES panels always work normally!
+                  var hardAds = document.querySelectorAll('footer, ins.adsbygoogle, [data-google-query-id], [class*="glia" i], [id*="glia" i], iframe[src*="doubleclick" i], iframe[src*="googlesyndication" i]');
+                  for (var fi = 0; fi < hardAds.length; fi++) {
+                    var adEl = hardAds[fi];
+                    if (adEl.getAttribute('data-mexi-hidden') === '1') continue;
+                    if (hasProtectedLiveContent(adEl, mainInput, resultsBox)) continue;
+                    adEl.setAttribute('data-mexi-hidden', '1');
+                    adEl.style.setProperty('display', 'none', 'important');
                   }
 
-                  // Backup sweep for footer & known below-results sections even if dynamically appended
-                  var footers = document.querySelectorAll('footer, ins.adsbygoogle');
-                  for (var fi = 0; fi < footers.length; fi++) {
-                    hideElBelow(footers[fi], mainInput, resultsBox);
-                  }
-                  var blocks = document.querySelectorAll('section, article, div, p, a');
+                  var blocks = document.querySelectorAll('section, article, div, p, a, h2, h3, h4');
                   for (var bi = 0; bi < blocks.length; bi++) {
                     var el = blocks[bi];
                     if (el.getAttribute('data-mexi-hidden') === '1') continue;
                     if (el.closest && el.closest('[data-mexi-hidden="1"]')) continue;
-                    if (isProtectedBelow(el, mainInput, resultsBox)) continue;
+                    if (hasProtectedLiveContent(el, mainInput, resultsBox)) continue;
                     var t = cleanText(el);
-                    if (!t || t.length > 600) continue;
-                    if (/\|\s*ad\b/i.test(t) || /\b(what\s+this\s+tool\s+does|send\s+feedback|buy\s+me\s+a\s+coffee|powered\s+by\s+klujo|how\s+well\s+do\s+you\s+know|this\s+site\s+is\s+an\s+independent\s+tool|la\s+revue\s+des\s+m[\u00e9e]tiers|mugglenet)\b/i.test(t)) {
-                      // Climb while parent stays a pure bottom/ad block (no mainInput, resultsBox, or h1)
-                      var target = el;
-                      var par = el.parentElement;
-                      for (var d = 0; d < 3 && par && par !== document.body && par !== document.documentElement; d++) {
-                        if (isProtectedBelow(par, mainInput, resultsBox)) break;
-                        var pt = cleanText(par);
-                        if (pt.length > 900) break;
-                        if (resultsBox && par.contains && par.contains(resultsBox)) break;
-                        target = par;
-                        par = par.parentElement;
-                      }
-                      hideElBelow(target, mainInput, resultsBox);
+                    if (!t || t.length > 700) continue;
+                    if (!bottomSectionRe.test(t)) continue;
+                    // Never hide a wrapper that also contains live stream/chat/gifts/past lives
+                    if (liveContentKeepRe.test(t)) continue;
+                    var target = el;
+                    var par = el.parentElement;
+                    for (var d = 0; d < 3 && par && par !== document.body && par !== document.documentElement; d++) {
+                      if (hasProtectedLiveContent(par, mainInput, resultsBox)) break;
+                      var pt = cleanText(par);
+                      if (!pt || pt.length > 900) break;
+                      if (liveContentKeepRe.test(pt)) break;
+                      if (resultsBox && par.contains && par.contains(resultsBox)) break;
+                      target = par;
+                      par = par.parentElement;
+                    }
+                    if (target.getAttribute('data-mexi-hidden') !== '1') {
+                      target.setAttribute('data-mexi-hidden', '1');
+                      target.style.setProperty('display', 'none', 'important');
                     }
                   }
                 }
