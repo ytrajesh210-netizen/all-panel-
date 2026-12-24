@@ -638,7 +638,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </button>
       </div>
 
-      {availableApkUpdate && onOpenApkUpdate && (
+      {isOwner && availableApkUpdate && onOpenApkUpdate && (
         <button
           type="button"
           onClick={onOpenApkUpdate}
