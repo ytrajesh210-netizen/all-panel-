@@ -1913,7 +1913,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                         setApkVersionInput('1.1.3');
                       }
                       setApkUrlInput(GITHUB_LATEST_APK_URL);
-                      setApkNotesInput('Fixed focus blur on TikTok tools, green buttons & clean input text');
+                      setApkNotesInput('Removed tabs bar, subtitle, Telegram link & Developer API cleanly');
                       setErrorMessage(null);
                       setStatusMessage('Auto-filled latest GitHub Release APK link. Upload the APK in Releases, then tap Publish Update.');
                     }}

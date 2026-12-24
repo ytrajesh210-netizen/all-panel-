@@ -256,160 +256,217 @@ class ExternalWebViewActivity : ComponentActivity() {
         )
     }
 
-    private fun injectTelegramBlur(view: WebView?) {
+    private fun hideOmarThingSections(view: WebView?) {
         if (view == null) return
         val js = """
             (function() {
               try {
-                var STYLE_ID = 'mexi-tg-blur-style';
+                var STYLE_ID = 'mexi-omar-hide-style';
                 if (!document.getElementById(STYLE_ID)) {
                   var st = document.createElement('style');
                   st.id = STYLE_ID;
-                  st.textContent =
-                    'a[href*="t.me/" i], a[href*="telegram.me/" i], a[href*="telegram.dog/" i], a[href^="tg:" i], a[href*="telegram.org" i], [data-mexi-tg-blurred="1"], [data-mexi-focus-blur="1"] {' +
-                    ' filter: blur(10px) !important;' +
-                    ' -webkit-filter: blur(10px) !important;' +
-                    ' pointer-events: none !important;' +
-                    ' user-select: none !important;' +
-                    ' -webkit-user-select: none !important;' +
-                    ' cursor: default !important;' +
-                    '}' +
-                    ' [data-mexi-green-btn="1"] {' +
-                    ' background: #10B981 !important;' +
-                    ' background-color: #10B981 !important;' +
-                    ' background-image: none !important;' +
-                    ' border-color: #059669 !important;' +
-                    ' color: #FFFFFF !important;' +
-                    ' box-shadow: 0 4px 14px rgba(16, 185, 129, 0.28) !important;' +
-                    '}' +
-                    ' [data-mexi-green-btn="1"] *, [data-mexi-green-btn="1"] svg {' +
-                    ' color: #FFFFFF !important;' +
-                    '}' +
-                    ' [data-mexi-green-btn="1"] svg[fill="none"], [data-mexi-green-btn="1"] svg[fill="none"] * {' +
-                    ' fill: none !important;' +
-                    ' stroke: #FFFFFF !important;' +
-                    '}' +
-                    ' [data-mexi-green-btn="1"] svg:not([fill="none"]) {' +
-                    ' fill: #FFFFFF !important;' +
-                    '}';
+                  st.textContent = '[data-mexi-hidden="1"] { display: none !important; visibility: hidden !important; height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; }';
                   (document.head || document.documentElement).appendChild(st);
                 }
 
-                var tgHrefRe = /^(tg:|https?:\/\/(www\.)?(t\.me|telegram\.me|telegram\.dog|telegram\.org)\b)/i;
-                var tgTextStrictRe = /\b(join\s+(our\s+)?telegram(\s+channel)?|telegram\s+channel)\b/i;
-                var tgShortLinkRe = /^(join\s+(our\s+)?telegram(\s+channel)?|telegram(\s+channel)?)\s*[\u2190-\u21ff\u2700-\u27bf\ufe0f]*$/i;
-                var forbiddenTags = { BODY: 1, HTML: 1, MAIN: 1, HEADER: 1, NAV: 1, FOOTER: 1 };
-                var skipTags = { SCRIPT: 1, STYLE: 1, LINK: 1, META: 1, NOSCRIPT: 1, HEAD: 1 };
-                var bannedFocusRe = /\b(join\s+(our\s+)?telegram|telegram\s+channel|developer\s+api|how\s+to\s+watch|how\s+it\s+works|live\s+viewer\s+features|what\s+this\s+tool\s+does|send\s+feedback|buy\s+me\s+a\s+coffee|catppuccin|ros[\u00e9e]\s+pine|made\s+with|independent\s+tool|not\s+affiliated|terms\s+of\s+service|privacy\s+policy|disclaimer|anonymous\s*,\s*no\s*login|real\s*chat\s*&\s*gifts|past\s*live\s*replays|enter\s+the\s+username\.)\b/i;
-                var actionBtnRe = /\b(watch\s*live|view\s*stories|view\s*highlights|fetch\s*data|lookup|search|download|analyze|track|check|get\s*info|submit|go)\b/i;
-                var nonActionBtnRe = /\b(developer\s*api|telegram|feedback|api\s*key|copy|paste|clear|history|theme|close|cancel|contact|tools)\b/i;
-                var resultsHintRe = /\b(enter a (tiktok )?username|click fetch data|fetch data|hit watch live|open their live|results|profile|followers|following|likes|bio|stories|highlights|live|replays|chat|gifts|loading|searching|fetching|not found|offline|no live|no stories)\b/i;
-                var enterLabelRe = /^enter\s+(a\s+)?(tiktok\s+)?username\s*:?$/i;
+                function isOmarThingPage() {
+                  if (window.__mexiIsOmarThing) return true;
+                  try {
+                    var host = (window.location.hostname || '').toLowerCase();
+                    var href = (window.location.href || '').toLowerCase();
+                    if (host.indexOf('omar-thing') !== -1 || href.indexOf('omar-thing') !== -1) {
+                      window.__mexiIsOmarThing = true;
+                      return true;
+                    }
+                    var title = (document.title || '').toLowerCase();
+                    if (title.indexOf('omar-thing') !== -1) {
+                      window.__mexiIsOmarThing = true;
+                      return true;
+                    }
+                    var bodyText = (document.body ? (document.body.innerText || '') : '').slice(0, 1200).toLowerCase();
+                    if (bodyText.indexOf('omar-thing') !== -1) {
+                      window.__mexiIsOmarThing = true;
+                      return true;
+                    }
+                  } catch (e) {}
+                  return false;
+                }
 
-                var activeKeepList = [];
+                if (!isOmarThingPage()) return;
+
+                var skipTags = { BODY: 1, HTML: 1, MAIN: 1, HEADER: 1, SCRIPT: 1, STYLE: 1, LINK: 1, META: 1, NOSCRIPT: 1, HEAD: 1 };
+                var tabKeywords = [
+                  'user lookup',
+                  'story viewer',
+                  'live viewer',
+                  'url tracker',
+                  'user tracker',
+                  'full analysis',
+                  'reposts viewer',
+                  'reposts & posts',
+                  'downloader'
+                ];
+                var subtitleRe = /^look\s+up\s+public\s+info\s+for\s+any\s+tiktok\s+account\.?$/i;
+                var tgTextRe = /^join\s+(our\s+)?telegram(\s+channel)?\s*[\u2190-\u21ff\u2700-\u27bf\ufe0f]*$/i;
+                var tgHrefRe = /^(tg:|https?:\/\/(www\.)?(t\.me|telegram\.me|telegram\.dog|telegram\.org)\b)/i;
+                var devApiRe = /^developer\s+api$/i;
+                var headingFullRe = /omar[\s-]*thing\s+user\s+finder/ig;
+                var headingBrandRe = /omar[\s-]*thing/ig;
 
                 function cleanText(el) {
                   return (el && (el.innerText || el.textContent) || '').replace(/\s+/g, ' ').trim();
                 }
 
-                function isVisible(el) {
-                  if (!el || !el.getBoundingClientRect) return false;
-                  var r = el.getBoundingClientRect();
-                  if (r.width <= 0 || r.height <= 0) return false;
-                  var cs = window.getComputedStyle(el);
-                  if (!cs || cs.display === 'none' || cs.visibility === 'hidden') return false;
-                  return true;
+                function replaceHeadingTextNodes(node) {
+                  if (!node) return;
+                  if (node.nodeType === 3) {
+                    var val = node.nodeValue || '';
+                    if (/omar[\s-]*thing/i.test(val)) {
+                      var updated = val.replace(headingFullRe, 'TikTok User Finder').replace(headingBrandRe, 'TikTok');
+                      if (updated !== val) node.nodeValue = updated;
+                    }
+                    return;
+                  }
+                  if (node.nodeType === 1 && node.childNodes) {
+                    for (var i = 0; i < node.childNodes.length; i++) {
+                      replaceHeadingTextNodes(node.childNodes[i]);
+                    }
+                  }
                 }
 
-                function isOmarThingPage() {
+                function renameOmarThingTitle() {
                   try {
-                    var host = (window.location.hostname || '').toLowerCase();
-                    var href = (window.location.href || '').toLowerCase();
-                    if (host.indexOf('omar-thing') !== -1 || href.indexOf('omar-thing') !== -1) return true;
-                    var title = (document.title || '').toLowerCase();
-                    if (title.indexOf('omar-thing') !== -1) return true;
-                    var bodyText = (document.body ? (document.body.innerText || '') : '').slice(0, 1200).toLowerCase();
-                    if (bodyText.indexOf('omar-thing') !== -1) return true;
+                    if (document.title && /omar[\s-]*thing\s+user\s+finder/i.test(document.title)) {
+                      document.title = document.title.replace(headingFullRe, 'TikTok User Finder');
+                    } else if (document.title && /omar[\s-]*thing/i.test(document.title)) {
+                      document.title = document.title.replace(headingBrandRe, 'TikTok');
+                    }
                   } catch (e) {}
-                  return false;
+
+                  var headings = document.querySelectorAll('h1, h2, h3, [role="heading"]');
+                  for (var hi = 0; hi < headings.length; hi++) {
+                    var h = headings[hi];
+                    var ht = cleanText(h);
+                    if (!ht || !/omar[\s-]*thing/i.test(ht)) continue;
+                    replaceHeadingTextNodes(h);
+                  }
                 }
 
-                function isProtectedKeep(el) {
-                  if (!el || el.nodeType !== 1) return false;
+                function isProtected(el) {
+                  if (!el || el.nodeType !== 1) return true;
                   if (el.id === 'mexi-paid-status-wrap') return true;
-                  if (el.closest && el.closest('#mexi-paid-status-wrap')) return true;
-                  if (el.getAttribute && (el.getAttribute('role') === 'dialog' || el.getAttribute('aria-modal') === 'true')) return true;
-                  if (el.closest && el.closest('[role="dialog"], [aria-modal="true"]')) return true;
+                  if (el.closest && el.closest('#mexi-paid-status-wrap, [role="dialog"], [aria-modal="true"]')) return true;
+                  if (el.querySelector && el.querySelector('input, textarea, video, canvas, h1')) return true;
                   return false;
                 }
 
-                function isInsideOrEqual(el, list) {
-                  for (var i = 0; i < list.length; i++) {
-                    var item = list[i];
-                    if (el === item) return true;
-                    if (item && item.contains && item.contains(el)) return true;
-                  }
-                  return false;
-                }
-
-                function containsAny(el, list) {
-                  for (var i = 0; i < list.length; i++) {
-                    var item = list[i];
-                    if (el === item) return true;
-                    if (el && el.contains && el.contains(item)) return true;
-                  }
-                  return false;
-                }
-
-                function setFocusBlur(el) {
+                function hideEl(el) {
                   if (!el || el.nodeType !== 1) return;
                   if (skipTags[el.tagName]) return;
-                  if (el === document.body || el === document.documentElement) return;
-                  if (isProtectedKeep(el)) return;
-                  if (isInsideOrEqual(el, activeKeepList)) return;
-                  if (containsAny(el, activeKeepList)) return;
-                  if (el.getAttribute('data-mexi-focus-blur') === '1') return;
-                  el.setAttribute('data-mexi-focus-blur', '1');
-                  el.setAttribute('aria-hidden', 'true');
-                  el.style.setProperty('filter', 'blur(10px)', 'important');
-                  el.style.setProperty('-webkit-filter', 'blur(10px)', 'important');
-                  el.style.setProperty('pointer-events', 'none', 'important');
-                  el.style.setProperty('user-select', 'none', 'important');
-                  el.style.setProperty('-webkit-user-select', 'none', 'important');
-                  el.style.setProperty('cursor', 'default', 'important');
+                  if (isProtected(el)) return;
+                  if (el.getAttribute('data-mexi-hidden') === '1') return;
+                  el.setAttribute('data-mexi-hidden', '1');
+                  el.style.setProperty('display', 'none', 'important');
                 }
 
-                function clearFocusBlur(el) {
+                function hideWithEmptyWrapper(el) {
                   if (!el || el.nodeType !== 1) return;
-                  if (el.getAttribute('data-mexi-focus-blur') !== '1') return;
-                  el.removeAttribute('data-mexi-focus-blur');
-                  el.removeAttribute('aria-hidden');
-                  el.style.removeProperty('filter');
-                  el.style.removeProperty('-webkit-filter');
-                  el.style.removeProperty('pointer-events');
-                  el.style.removeProperty('user-select');
-                  el.style.removeProperty('-webkit-user-select');
-                  el.style.removeProperty('cursor');
+                  var target = el;
+                  var baseText = cleanText(el).toLowerCase();
+                  var cur = el.parentElement;
+                  for (var d = 0; d < 3 && cur && cur !== document.body && cur !== document.documentElement; d++) {
+                    if (skipTags[cur.tagName] || isProtected(cur)) break;
+                    var pt = cleanText(cur).toLowerCase();
+                    if (pt !== baseText) break;
+                    var links = cur.querySelectorAll ? cur.querySelectorAll('a, button, [role="button"]') : [];
+                    var maxAllowed = 1;
+                    if (links.length > maxAllowed) break;
+                    target = cur;
+                    cur = cur.parentElement;
+                  }
+                  hideEl(target);
                 }
 
-                function isMainToolInput(inp) {
-                  if (!inp || !isVisible(inp)) return false;
-                  var t = (inp.getAttribute('type') || 'text').toLowerCase();
-                  if (t === 'hidden' || t === 'checkbox' || t === 'radio' || t === 'submit' || t === 'button' || t === 'password') return false;
-                  if (inp.closest && inp.closest('header, nav, footer, [role="dialog"], [aria-modal="true"]')) return false;
-                  var ph = ((inp.getAttribute('placeholder') || '') + ' ' + (inp.getAttribute('aria-label') || '') + ' ' + (inp.getAttribute('name') || '')).toLowerCase();
-                  if (ph.indexOf('feedback') !== -1 || ph.indexOf('message') !== -1) return false;
-                  if (ph.indexOf('api') !== -1 && ph.indexOf('key') !== -1) return false;
-                  return true;
+                function countTabMatches(lowerText) {
+                  var hits = 0;
+                  for (var i = 0; i < tabKeywords.length; i++) {
+                    if (lowerText.indexOf(tabKeywords[i]) !== -1) hits++;
+                  }
+                  return hits;
                 }
 
-                function findBestInput() {
+                function hideTabsBar() {
+                  var cands = document.querySelectorAll('nav, ul, div');
+                  var best = null;
+                  for (var i = 0; i < cands.length; i++) {
+                    var el = cands[i];
+                    if (el.getAttribute('data-mexi-hidden') === '1') continue;
+                    if (skipTags[el.tagName] || isProtected(el)) continue;
+                    var t = cleanText(el);
+                    if (!t || t.length > 260) continue;
+                    var lt = t.toLowerCase();
+                    if (lt.indexOf('omar-thing') !== -1 || lt.indexOf('tiktok user finder') !== -1 || lt.indexOf('fetch data') !== -1 || lt.indexOf('developer api') !== -1) continue;
+                    if (countTabMatches(lt) >= 3) {
+                      if (!best || (best.contains && best.contains(el))) {
+                        best = el;
+                      }
+                    }
+                  }
+                  if (best) {
+                    var target = best;
+                    var baseText = cleanText(best).toLowerCase();
+                    var cur = best.parentElement;
+                    for (var d = 0; d < 3 && cur && cur !== document.body && cur !== document.documentElement; d++) {
+                      if (skipTags[cur.tagName] || isProtected(cur)) break;
+                      var pt = cleanText(cur).toLowerCase();
+                      if (pt !== baseText) break;
+                      target = cur;
+                      cur = cur.parentElement;
+                    }
+                    hideEl(target);
+                  }
+                }
+
+                function hideMiddleItems() {
+                  var links = document.querySelectorAll('a[href]');
+                  for (var li = 0; li < links.length; li++) {
+                    var a = links[li];
+                    if (a.getAttribute('data-mexi-hidden') === '1') continue;
+                    var href = (a.getAttribute('href') || '').trim();
+                    var at = cleanText(a);
+                    if ((href && tgHrefRe.test(href) && at.length <= 60) || tgTextRe.test(at)) {
+                      hideWithEmptyWrapper(a);
+                    } else if (devApiRe.test(at)) {
+                      hideWithEmptyWrapper(a);
+                    }
+                  }
+
+                  var els = document.querySelectorAll('p, div, span, h2, h3, h4, small, button, [role="button"], a');
+                  for (var i = 0; i < els.length; i++) {
+                    var el = els[i];
+                    if (el.getAttribute('data-mexi-hidden') === '1') continue;
+                    if (el.closest && el.closest('[data-mexi-hidden="1"]')) continue;
+                    if (skipTags[el.tagName] || isProtected(el)) continue;
+                    var t = cleanText(el);
+                    if (!t || t.length > 90) continue;
+                    if (subtitleRe.test(t) || tgTextRe.test(t) || devApiRe.test(t)) {
+                      hideWithEmptyWrapper(el);
+                    }
+                  }
+                }
+
+                var bottomSectionRe = /\b(what\s+this\s+tool\s+does|send\s+feedback|buy\s+me\s+a\s+coffee|powered\s+by\s+klujo|how\s+well\s+do\s+you\s+know|this\s+site\s+is\s+an\s+independent\s+tool|all\s+rights\s+reserved|la\s+revue\s+des\s+m[\u00e9e]tiers|mugglenet)\b|\|\s*ad\b/i;
+
+                function findMainInput() {
                   var inputs = document.querySelectorAll('input');
                   var fallback = null;
                   for (var i = 0; i < inputs.length; i++) {
                     var inp = inputs[i];
-                    if (!isMainToolInput(inp)) continue;
+                    var t = (inp.getAttribute('type') || 'text').toLowerCase();
+                    if (t === 'hidden' || t === 'checkbox' || t === 'radio' || t === 'submit' || t === 'button' || t === 'password') continue;
+                    if (inp.closest && inp.closest('header, nav, footer, [role="dialog"], [aria-modal="true"], [data-mexi-hidden="1"]')) continue;
                     var ph = ((inp.getAttribute('placeholder') || '') + ' ' + (inp.getAttribute('aria-label') || '') + ' ' + (inp.getAttribute('name') || '')).toLowerCase();
+                    if (ph.indexOf('feedback') !== -1 || ph.indexOf('message') !== -1) continue;
                     if (ph.indexOf('username') !== -1 || ph.indexOf('osint') !== -1 || ph.indexOf('tiktok') !== -1 || ph.indexOf('user') !== -1 || ph.indexOf('id') !== -1) {
                       return inp;
                     }
@@ -418,408 +475,192 @@ class ExternalWebViewActivity : ComponentActivity() {
                   return fallback;
                 }
 
-                function isActionButtonCandidate(btn) {
-                  if (!btn || !isVisible(btn)) return false;
-                  if (btn.closest && btn.closest('header, nav, footer, [role="dialog"], [aria-modal="true"]')) return false;
-                  var bt = cleanText(btn);
-                  if (!bt || bt.length > 36) return false;
-                  if (!actionBtnRe.test(bt)) return false;
-                  if (nonActionBtnRe.test(bt)) return false;
-                  return true;
-                }
-
-                function containsBannedSection(el) {
+                function isLikelyAdOrBottomEl(el) {
                   if (!el || el.nodeType !== 1) return false;
-                  if (el.tagName === 'HEADER' || el.tagName === 'NAV' || el.tagName === 'FOOTER') return true;
+                  if (el.tagName === 'FOOTER') return true;
                   var t = cleanText(el);
-                  if (!t) return false;
-                  if (enterLabelRe.test(t)) return true;
-                  if (bannedFocusRe.test(t) && t.length > 10) return true;
-                  if (/^\s*faq\s*$/i.test(t)) return true;
-                  if (el.querySelector && el.querySelector('textarea')) return true;
-                  if (t.length <= 220 && el.querySelector && el.querySelector('a[href*="t.me/" i], a[href*="telegram.me/" i], a[href*="telegram.dog/" i], a[href^="tg:" i]')) return true;
-                  return false;
-                }
-
-                function isAdElement(el) {
-                  if (!el || el.nodeType !== 1) return false;
+                  if (t && bottomSectionRe.test(t)) return true;
                   var meta = ((el.id || '') + ' ' + (el.className || '')).toString().toLowerCase();
-                  if (/(^|[\s_-])(ad|ads|adsense|adslot|advert|banner-ad|sponsor|glia|gliastudios)([\s_-]|$)/i.test(meta)) return true;
+                  if (/(^|[\s_-])(ads|adsense|adslot|advert|klujo|feedback|faq)([\s_-]|$)/i.test(meta)) return true;
                   if (el.tagName === 'INS' && el.className && el.className.toString().indexOf('adsbygoogle') !== -1) return true;
-                  if (el.hasAttribute && (el.hasAttribute('data-google-query-id') || el.hasAttribute('data-ad-client') || el.hasAttribute('data-ad-slot'))) return true;
-                  if (el.tagName === 'IFRAME') {
-                    var src = (el.getAttribute('src') || '').toLowerCase();
-                    if (src.indexOf('doubleclick') !== -1 || src.indexOf('googlesyndication') !== -1 || src.indexOf('adservice') !== -1 || src.indexOf('gliastudios') !== -1) return true;
-                  }
-                  if (el.querySelector && el.querySelector('ins.adsbygoogle, [data-google-query-id], iframe[src*="doubleclick" i], iframe[src*="googlesyndication" i]')) {
-                    var qt = cleanText(el);
-                    if (!qt || qt.length < 260) return true;
-                  }
-                  var t = cleanText(el);
-                  if (t && (/\|\s*ad\b/i.test(t) || /powered\s+by\s+gliastudios/i.test(t) || /google\s+ai\s+studio/i.test(t))) return true;
                   return false;
                 }
 
-                function isApiKeyRowEl(el) {
-                  if (!el || el.nodeType !== 1) return false;
-                  var t = cleanText(el);
-                  if (!t || t.length > 120) return false;
-                  return /api\s*key/i.test(t) && !/developer\s*api/i.test(t);
-                }
-
-                function isResultsBoxEl(el) {
-                  if (!el || el.nodeType !== 1) return false;
-                  if (isAdElement(el) || containsBannedSection(el)) return false;
-                  if (el.querySelector && el.querySelector('video, canvas')) return true;
-                  var t = cleanText(el);
-                  if (t && resultsHintRe.test(t)) return true;
-                  var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
-                  if (r && r.height >= 100 && r.width >= 180) return true;
-                  return false;
-                }
-
-                function runOmarThingFocusBlur() {
-                  var input = findBestInput();
-                  if (!input) {
-                    activeKeepList = [];
-                    return false;
-                  }
-
-                  var inputRawRect = input.getBoundingClientRect();
-                  var actionBtn = null;
-                  var allBtns = document.querySelectorAll('button, [role="button"]');
-                  var bestScore = 99999;
-                  for (var bi = 0; bi < allBtns.length; bi++) {
-                    var btn = allBtns[bi];
-                    if (!isActionButtonCandidate(btn)) continue;
-                    if (btn.contains && btn.contains(input)) continue;
-                    var br = btn.getBoundingClientRect();
-                    var vGap = br.top - inputRawRect.bottom;
-                    var sameRow = Math.abs(br.top - inputRawRect.top) < 60 && br.left >= inputRawRect.left - 12;
-                    var stackedBelow = br.top >= inputRawRect.top - 12 && vGap >= -80 && vGap < 260;
-                    if (!sameRow && !stackedBelow) continue;
-                    var score = sameRow ? Math.abs(br.left - inputRawRect.right) : (Math.max(0, vGap) + 40);
-                    if (score < bestScore) {
-                      bestScore = score;
-                      actionBtn = btn;
-                    }
-                  }
-
-                  // Climb from <input> to include its prefix (@/search icon) and trailing history/paste buttons,
-                  // stopping before the action button, any banned section, or the "ENTER USERNAME" label.
-                  var inputBlock = input;
-                  var cur = input.parentElement;
-                  for (var d = 0; d < 4 && cur && cur !== document.body && cur !== document.documentElement; d++) {
-                    if (actionBtn && cur.contains && cur.contains(actionBtn)) break;
-                    if (containsBannedSection(cur)) break;
-                    var txt = cleanText(cur);
-                    if (txt && txt.length > 80) break;
-                    var r = cur.getBoundingClientRect ? cur.getBoundingClientRect() : null;
-                    if (r && r.height > 96) break;
-                    var hasOtherAction = false;
-                    var subBtns = cur.querySelectorAll ? cur.querySelectorAll('button, [role="button"]') : [];
-                    for (var sb = 0; sb < subBtns.length; sb++) {
-                      if (isActionButtonCandidate(subBtns[sb])) {
-                        hasOtherAction = true;
-                        break;
-                      }
-                    }
-                    if (hasOtherAction) break;
-                    inputBlock = cur;
-                    cur = cur.parentElement;
-                  }
-
-                  var keepList = [];
-                  function addKeep(node) {
-                    if (!node || node.nodeType !== 1) return;
-                    if (node === document.body || node === document.documentElement) return;
-                    if (keepList.indexOf(node) === -1) keepList.push(node);
-                  }
-
-                  addKeep(inputBlock);
-                  if (actionBtn) addKeep(actionBtn);
-
-                  // Find the highest single-row wrapper containing inputBlock (+ actionBtn if present)
-                  // without capturing unrelated headings/results above or below.
-                  var rowAnchor = inputBlock;
-                  if (actionBtn) {
-                    var p = inputBlock;
-                    while (p && p !== document.body && p !== document.documentElement) {
-                      if (p.contains && p.contains(actionBtn)) {
-                        rowAnchor = p;
-                        break;
-                      }
-                      p = p.parentElement;
-                    }
-                  }
-
-                  // Scan siblings right after rowAnchor (walking up if rowAnchor is tightly wrapped
-                  // with no next sibling yet) to keep the optional API key row and main results/player box.
-                  var foundResults = false;
-                  var scanAnchor = rowAnchor;
-                  for (var up = 0; up < 4 && scanAnchor && scanAnchor !== document.body && scanAnchor !== document.documentElement && !foundResults; up++) {
-                    var sib = scanAnchor.nextElementSibling;
+                function findResultsBox(mainInput) {
+                  if (!mainInput) return null;
+                  var cur = mainInput;
+                  for (var up = 0; up < 6 && cur && cur !== document.body && cur !== document.documentElement; up++) {
+                    var sib = cur.nextElementSibling;
                     var steps = 0;
                     while (sib && steps < 5) {
-                      if (skipTags[sib.tagName]) {
+                      if (skipTags[sib.tagName] || sib.getAttribute('data-mexi-hidden') === '1') {
                         sib = sib.nextElementSibling;
                         continue;
                       }
-                      if (isAdElement(sib) || containsBannedSection(sib)) {
-                        foundResults = true;
-                        break;
+                      if (isLikelyAdOrBottomEl(sib)) {
+                        return null;
                       }
-                      var sTxt = cleanText(sib);
-                      var sRect = sib.getBoundingClientRect ? sib.getBoundingClientRect() : null;
-                      if (!sTxt && sRect && sRect.height < 40 && !(sib.querySelector && sib.querySelector('video, canvas, img, svg'))) {
-                        sib = sib.nextElementSibling;
-                        steps++;
-                        continue;
-                      }
-                      if (isApiKeyRowEl(sib)) {
-                        addKeep(sib);
+                      var st = cleanText(sib);
+                      // Skip the Fetch Data / Fetch User / watch live button if it's a sibling of the input row
+                      if (sib.tagName === 'BUTTON' || (sib.querySelector && sib.querySelector('button') && st.length <= 36 && /fetch\s*(data|user)|watch\s*live|lookup|search|view\s*stories|download/i.test(st))) {
                         sib = sib.nextElementSibling;
                         steps++;
                         continue;
                       }
-                      if (isResultsBoxEl(sib)) {
-                        addKeep(sib);
-                        foundResults = true;
-                        break;
+                      // Skip small API key hint row if present
+                      if (/api\s*key/i.test(st) && st.length <= 120) {
+                        sib = sib.nextElementSibling;
+                        steps++;
+                        continue;
                       }
-                      // Stop on any unknown section right after the control row so we don't leak unrelated content.
-                      break;
-                    }
-                    if (!foundResults) {
-                      if (scanAnchor.parentElement && scanAnchor.parentElement !== document.body && !containsBannedSection(scanAnchor.parentElement)) {
-                        scanAnchor = scanAnchor.parentElement;
-                      } else {
-                        break;
+                      var r = sib.getBoundingClientRect ? sib.getBoundingClientRect() : null;
+                      var hasResultsHint = /enter a (tiktok )?username|click fetch (data|user)|hit watch live|open their live|followers|following|likes|bio|profile|results|loading|not found/i.test(st);
+                      var hasMedia = Boolean(sib.querySelector && sib.querySelector('video, canvas'));
+                      if (hasResultsHint || hasMedia || (r && r.height >= 120 && r.width >= 160)) {
+                        return sib;
                       }
+                      sib = sib.nextElementSibling;
+                      steps++;
                     }
-                  }
-
-                  activeKeepList = keepList;
-                  if (keepList.length === 0) return false;
-
-                  // Collect strict ANCESTORS only (NEVER include keepList items themselves!),
-                  // otherwise children INSIDE inputBlock / actionBtn / resultsBox would get blurred.
-                  var ancestorKeep = [];
-                  for (var ki = 0; ki < keepList.length; ki++) {
-                    var ancNode = keepList[ki].parentElement;
-                    while (ancNode && ancNode !== document.documentElement) {
-                      if (ancestorKeep.indexOf(ancNode) === -1) ancestorKeep.push(ancNode);
-                      ancNode = ancNode.parentElement;
-                    }
-                  }
-
-                  var toBlur = [];
-                  function markBlur(node) {
-                    if (!node || node.nodeType !== 1) return;
-                    if (skipTags[node.tagName]) return;
-                    if (node === document.body || node === document.documentElement) return;
-                    if (isProtectedKeep(node)) return;
-                    if (ancestorKeep.indexOf(node) !== -1) return;
-                    if (isInsideOrEqual(node, keepList)) return;
-                    if (containsAny(node, keepList)) return;
-                    if (toBlur.indexOf(node) === -1) toBlur.push(node);
-                  }
-
-                  // Blur every sibling branch along the ancestor spine.
-                  for (var ai = 0; ai < ancestorKeep.length; ai++) {
-                    var anc = ancestorKeep[ai];
-                    var sibs = anc.children;
-                    if (!sibs) continue;
-                    for (var si = 0; si < sibs.length; si++) {
-                      markBlur(sibs[si]);
-                    }
-                  }
-
-                  // Explicitly blur any fixed/sticky ad overlays or top-level chrome not in the spine.
-                  var extraAds = document.querySelectorAll('header, nav, footer, ins.adsbygoogle, [data-google-query-id], [class*="glia" i], [id*="glia" i]');
-                  for (var ea = 0; ea < extraAds.length; ea++) {
-                    markBlur(extraAds[ea]);
-                  }
-
-                  // Diff-apply blur so kept content (and already-blurred elements) never flicker.
-                  var prevBlurred = document.querySelectorAll('[data-mexi-focus-blur="1"]');
-                  for (var pi = 0; pi < prevBlurred.length; pi++) {
-                    if (toBlur.indexOf(prevBlurred[pi]) === -1) {
-                      clearFocusBlur(prevBlurred[pi]);
-                    }
-                  }
-                  for (var ni = 0; ni < toBlur.length; ni++) {
-                    setFocusBlur(toBlur[ni]);
-                  }
-
-                  return true;
-                }
-
-                function isTelegramLink(a) {
-                  if (!a || !a.getAttribute) return false;
-                  var href = (a.getAttribute('href') || '').trim();
-                  if (href && tgHrefRe.test(href)) return true;
-                  var txt = cleanText(a);
-                  if (txt && txt.length <= 42 && tgShortLinkRe.test(txt)) return true;
-                  return false;
-                }
-
-                function hasNonTelegramLink(container) {
-                  var links = container.querySelectorAll('a[href]');
-                  for (var i = 0; i < links.length; i++) {
-                    if (!isTelegramLink(links[i])) return true;
-                  }
-                  return false;
-                }
-
-                function hasInteractiveContent(container) {
-                  return Boolean(container.querySelector('input, textarea, select, form, video, iframe'));
-                }
-
-                function findPromoCard(el) {
-                  var best = null;
-                  var cur = el.parentElement;
-                  for (var depth = 0; depth < 4 && cur; depth++) {
-                    if (forbiddenTags[cur.tagName]) break;
-                    if (hasInteractiveContent(cur)) break;
-                    if (hasNonTelegramLink(cur)) break;
-                    var txt = cleanText(cur);
-                    if (!txt || txt.length > 220 || !/telegram/i.test(txt)) break;
-                    var rect = cur.getBoundingClientRect ? cur.getBoundingClientRect() : null;
-                    if (rect && rect.height > 290) break;
-                    best = cur;
                     cur = cur.parentElement;
                   }
-                  return best;
+                  return null;
                 }
 
-                function applyBlur(el) {
-                  if (!el || el.nodeType !== 1) return;
-                  if (forbiddenTags[el.tagName]) return;
-                  if (el.getAttribute('data-mexi-tg-blurred') === '1') return;
-                  el.setAttribute('data-mexi-tg-blurred', '1');
-                  el.setAttribute('aria-hidden', 'true');
-                  el.setAttribute('tabindex', '-1');
-                  el.style.setProperty('filter', 'blur(8px)', 'important');
-                  el.style.setProperty('-webkit-filter', 'blur(8px)', 'important');
-                  el.style.setProperty('pointer-events', 'none', 'important');
-                  el.style.setProperty('user-select', 'none', 'important');
-                  el.style.setProperty('-webkit-user-select', 'none', 'important');
-                  el.style.setProperty('cursor', 'default', 'important');
+                function isProtectedBelow(el, mainInput, resultsBox) {
+                  if (!el || el.nodeType !== 1) return true;
+                  if (skipTags[el.tagName]) return true;
+                  if (el.id === 'mexi-paid-status-wrap') return true;
+                  if (el.closest && el.closest('#mexi-paid-status-wrap, [role="dialog"], [aria-modal="true"]')) return true;
+                  if (mainInput && el.contains && el.contains(mainInput)) return true;
+                  if (resultsBox && el.contains && el.contains(resultsBox)) return true;
+                  if (el.querySelector && el.querySelector('h1')) return true;
+                  // Keep floating theme gear button if it sits outside the main content flow
+                  if (el.tagName === 'BUTTON' && (!cleanText(el) || /theme/i.test(cleanText(el)))) return true;
+                  return false;
                 }
 
-                function replaceOsintPlaceholder() {
-                  var inputs = document.querySelectorAll('input[placeholder]');
-                  for (var r = 0; r < inputs.length; r++) {
-                    var phVal = (inputs[r].getAttribute('placeholder') || '').trim().toLowerCase();
-                    if (phVal === 'osint' || phVal === '@osint') {
-                      inputs[r].setAttribute('placeholder', 'Enter TikTok username');
+                function hideElBelow(el, mainInput, resultsBox) {
+                  if (isProtectedBelow(el, mainInput, resultsBox)) return;
+                  if (el.getAttribute('data-mexi-hidden') === '1') return;
+                  el.setAttribute('data-mexi-hidden', '1');
+                  el.style.setProperty('display', 'none', 'important');
+                }
+
+                function hideBelowResults() {
+                  var mainInput = findMainInput();
+                  var resultsBox = findResultsBox(mainInput);
+
+                  if (resultsBox) {
+                    var node = resultsBox;
+                    while (node && node !== document.documentElement) {
+                      var sib = node.nextElementSibling;
+                      while (sib) {
+                        hideElBelow(sib, mainInput, resultsBox);
+                        sib = sib.nextElementSibling;
+                      }
+                      node = node.parentElement;
+                    }
+                  }
+
+                  // Backup sweep for footer & known below-results sections even if dynamically appended
+                  var footers = document.querySelectorAll('footer, ins.adsbygoogle');
+                  for (var fi = 0; fi < footers.length; fi++) {
+                    hideElBelow(footers[fi], mainInput, resultsBox);
+                  }
+                  var blocks = document.querySelectorAll('section, article, div, p, a');
+                  for (var bi = 0; bi < blocks.length; bi++) {
+                    var el = blocks[bi];
+                    if (el.getAttribute('data-mexi-hidden') === '1') continue;
+                    if (el.closest && el.closest('[data-mexi-hidden="1"]')) continue;
+                    if (isProtectedBelow(el, mainInput, resultsBox)) continue;
+                    var t = cleanText(el);
+                    if (!t || t.length > 600) continue;
+                    if (/\|\s*ad\b/i.test(t) || /\b(what\s+this\s+tool\s+does|send\s+feedback|buy\s+me\s+a\s+coffee|powered\s+by\s+klujo|how\s+well\s+do\s+you\s+know|this\s+site\s+is\s+an\s+independent\s+tool|la\s+revue\s+des\s+m[\u00e9e]tiers|mugglenet)\b/i.test(t)) {
+                      // Climb while parent stays a pure bottom/ad block (no mainInput, resultsBox, or h1)
+                      var target = el;
+                      var par = el.parentElement;
+                      for (var d = 0; d < 3 && par && par !== document.body && par !== document.documentElement; d++) {
+                        if (isProtectedBelow(par, mainInput, resultsBox)) break;
+                        var pt = cleanText(par);
+                        if (pt.length > 900) break;
+                        if (resultsBox && par.contains && par.contains(resultsBox)) break;
+                        target = par;
+                        par = par.parentElement;
+                      }
+                      hideElBelow(target, mainInput, resultsBox);
                     }
                   }
                 }
 
-                function styleActionButtonsGreen() {
+                function replaceFetchDataTextNodes(node) {
+                  if (!node) return;
+                  if (node.nodeType === 3) {
+                    var val = node.nodeValue || '';
+                    if (/fetch\s+data/i.test(val)) {
+                      var updated = val.replace(/fetch\s+data/ig, 'Fetch User');
+                      if (updated !== val) node.nodeValue = updated;
+                    }
+                    return;
+                  }
+                  if (node.nodeType === 1 && node.childNodes) {
+                    for (var i = 0; i < node.childNodes.length; i++) {
+                      replaceFetchDataTextNodes(node.childNodes[i]);
+                    }
+                  }
+                }
+
+                function renameFetchDataButton() {
                   var btns = document.querySelectorAll('button, [role="button"], input[type="submit"]');
                   for (var i = 0; i < btns.length; i++) {
-                    var btn = btns[i];
-                    if (btn.closest && btn.closest('#mexi-paid-status-wrap, [data-mexi-focus-blur="1"], [data-mexi-tg-blurred="1"]')) continue;
-                    var t = cleanText(btn);
-                    if (!t || t.length > 40) continue;
-                    if (!actionBtnRe.test(t)) continue;
-                    if (nonActionBtnRe.test(t)) continue;
-                    if (btn.getAttribute('data-mexi-green-btn') !== '1') {
-                      btn.setAttribute('data-mexi-green-btn', '1');
-                      btn.style.setProperty('background', '#10B981', 'important');
-                      btn.style.setProperty('background-color', '#10B981', 'important');
-                      btn.style.setProperty('background-image', 'none', 'important');
-                      btn.style.setProperty('border-color', '#059669', 'important');
-                      btn.style.setProperty('color', '#FFFFFF', 'important');
+                    var b = btns[i];
+                    if (b.tagName === 'INPUT') {
+                      var iv = b.getAttribute('value') || '';
+                      if (/fetch\s+data/i.test(iv)) {
+                        b.setAttribute('value', iv.replace(/fetch\s+data/ig, 'Fetch User'));
+                      }
+                      continue;
+                    }
+                    var bt = cleanText(b);
+                    if (bt && bt.length <= 40 && /fetch\s+data/i.test(bt)) {
+                      replaceFetchDataTextNodes(b);
                     }
                   }
                 }
 
-                function scanAndBlurTelegram() {
-                  replaceOsintPlaceholder();
-
-                  if (isOmarThingPage()) {
-                    var focused = runOmarThingFocusBlur();
-                    styleActionButtonsGreen();
-                    if (focused) {
-                      return;
-                    }
-                  }
-
-                  var links = document.querySelectorAll('a[href]');
-                  for (var i = 0; i < links.length; i++) {
-                    var a = links[i];
-                    if (isTelegramLink(a)) {
-                      var card = findPromoCard(a);
-                      if (card) {
-                        applyBlur(card);
-                      } else {
-                        applyBlur(a);
-                      }
-                    }
-                  }
-
-                  var els = document.querySelectorAll('button, [role="button"], span, p, div, h1, h2, h3, h4');
-                  for (var j = 0; j < els.length; j++) {
-                    var el = els[j];
-                    if (el.getAttribute('data-mexi-tg-blurred') === '1') continue;
-                    if (el.closest && el.closest('[data-mexi-tg-blurred="1"]')) continue;
-                    if (forbiddenTags[el.tagName]) continue;
-                    if (el.children && el.children.length > 4) continue;
-                    var txt = cleanText(el);
-                    if (!txt || txt.length > 90) continue;
-                    if (!tgTextStrictRe.test(txt)) continue;
-                    if (hasInteractiveContent(el)) continue;
-                    var promoCard = findPromoCard(el);
-                    if (promoCard) {
-                      applyBlur(promoCard);
-                    } else {
-                      applyBlur(el);
-                    }
-                  }
+                function runHideScan() {
+                  if (!isOmarThingPage()) return;
+                  renameOmarThingTitle();
+                  renameFetchDataButton();
+                  hideTabsBar();
+                  hideMiddleItems();
+                  hideBelowResults();
                 }
 
-                scanAndBlurTelegram();
+                runHideScan();
 
-                if (!window.__mexiTgBlurInstalled) {
-                  window.__mexiTgBlurInstalled = true;
-                  document.addEventListener('click', function(ev) {
-                    var t = ev.target;
-                    if (t && t.closest) {
-                      var blocked = t.closest('[data-mexi-focus-blur="1"], [data-mexi-tg-blurred="1"], a[href*="t.me/" i], a[href*="telegram.me/" i], a[href*="telegram.dog/" i], a[href^="tg:" i]');
-                      if (blocked) {
-                        ev.preventDefault();
-                        ev.stopPropagation();
-                        return false;
-                      }
-                    }
-                  }, true);
-
-                  var tgScheduled = false;
-                  function scheduleTgScan() {
-                    if (tgScheduled) return;
-                    tgScheduled = true;
+                if (!window.__mexiOmarHideInstalled) {
+                  window.__mexiOmarHideInstalled = true;
+                  var scheduled = false;
+                  function scheduleScan() {
+                    if (scheduled) return;
+                    scheduled = true;
                     setTimeout(function() {
-                      tgScheduled = false;
-                      scanAndBlurTelegram();
-                    }, 120);
+                      scheduled = false;
+                      runHideScan();
+                    }, 100);
                   }
-                  var tgObs = new MutationObserver(function(mutations) {
+                  var obs = new MutationObserver(function(mutations) {
                     for (var m = 0; m < mutations.length; m++) {
                       if (mutations[m].type === 'attributes') continue;
-                      scheduleTgScan();
+                      scheduleScan();
                       break;
                     }
                   });
                   if (document.body || document.documentElement) {
-                    tgObs.observe(document.body || document.documentElement, { childList: true, subtree: true });
+                    obs.observe(document.body || document.documentElement, { childList: true, subtree: true });
                   }
-                  setInterval(function() {
-                    scanAndBlurTelegram();
-                  }, 1200);
+                  setInterval(runHideScan, 1200);
                 }
               } catch (e) {}
             })();
@@ -1577,13 +1418,13 @@ class ExternalWebViewActivity : ComponentActivity() {
                 override fun onPageCommitVisible(view: WebView?, url: String?) {
                     super.onPageCommitVisible(view, url)
                     injectPaidStatusAndLogoutHook(view)
-                    injectTelegramBlur(view)
+                    hideOmarThingSections(view)
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     progressBar.visibility = View.GONE
                     injectPaidStatusAndLogoutHook(view)
-                    injectTelegramBlur(view)
+                    hideOmarThingSections(view)
                 }
 
                 override fun onReceivedError(
@@ -1756,7 +1597,7 @@ class ExternalWebViewActivity : ComponentActivity() {
         super.onResume()
         scheduleExpiryCheck()
         injectPaidStatusAndLogoutHook(webView)
-        injectTelegramBlur(webView)
+        hideOmarThingSections(webView)
     }
 
     override fun onDestroy() {
