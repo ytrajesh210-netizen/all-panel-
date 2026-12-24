@@ -265,7 +265,50 @@ class ExternalWebViewActivity : ComponentActivity() {
                 if (!document.getElementById(STYLE_ID)) {
                   var st = document.createElement('style');
                   st.id = STYLE_ID;
-                  st.textContent = '[data-mexi-hidden="1"] { display: none !important; visibility: hidden !important; height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; }';
+                  st.textContent =
+                    '[data-mexi-hidden="1"] { display: none !important; visibility: hidden !important; height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; }' +
+                    ':root {' +
+                    ' --bg: #0B1117 !important;' +
+                    ' --bg-primary: #0B1117 !important;' +
+                    ' --bg-secondary: #111A27 !important;' +
+                    ' --base: #0B1117 !important;' +
+                    ' --mantle: #0E1621 !important;' +
+                    ' --crust: #080D12 !important;' +
+                    ' --surface: #111A27 !important;' +
+                    ' --surface0: #111A27 !important;' +
+                    ' --surface1: #162233 !important;' +
+                    ' --surface2: #1E2D42 !important;' +
+                    ' --overlay0: #334155 !important;' +
+                    ' --overlay1: #475569 !important;' +
+                    ' --border: #243248 !important;' +
+                    ' --text: #F1F5F9 !important;' +
+                    ' --muted: #94A3B8 !important;' +
+                    ' --accent: #10B981 !important;' +
+                    ' --primary: #10B981 !important;' +
+                    ' --pink: #10B981 !important;' +
+                    ' --mauve: #10B981 !important;' +
+                    ' --lavender: #34D399 !important;' +
+                    '}' +
+                    'html, body { background: #0B1117 !important; background-color: #0B1117 !important; color: #F1F5F9 !important; }' +
+                    'header { background: #0E1621 !important; background-color: #0E1621 !important; border-color: #1E293B !important; }' +
+                    'main, main > div { background-color: transparent !important; }' +
+                    '[data-mexi-surface="1"] { background: #111A27 !important; background-color: #111A27 !important; border-color: #243248 !important; color: #F1F5F9 !important; }' +
+                    '[data-mexi-surface="1"]:focus-within { border-color: #10B981 !important; box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.22) !important; }' +
+                    'input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]) { color: #F8FAFC !important; caret-color: #34D399 !important; }' +
+                    'input::placeholder { color: #64748B !important; opacity: 1 !important; }' +
+                    '[data-mexi-accent-btn="1"] {' +
+                    ' background: #10B981 !important;' +
+                    ' background-color: #10B981 !important;' +
+                    ' background-image: none !important;' +
+                    ' border: 1px solid #059669 !important;' +
+                    ' color: #FFFFFF !important;' +
+                    ' box-shadow: 0 6px 18px rgba(16, 185, 129, 0.28) !important;' +
+                    '}' +
+                    '[data-mexi-accent-btn="1"] *, [data-mexi-accent-btn="1"] svg { color: #FFFFFF !important; }' +
+                    '[data-mexi-accent-btn="1"] svg[fill="none"], [data-mexi-accent-btn="1"] svg[fill="none"] * { fill: none !important; stroke: #FFFFFF !important; }' +
+                    '[data-mexi-accent-btn="1"] svg:not([fill="none"]) { fill: #FFFFFF !important; }' +
+                    '[data-mexi-accent-text="1"] { color: #34D399 !important; -webkit-text-fill-color: #34D399 !important; }' +
+                    '[data-mexi-accent-dot="1"] { background: #10B981 !important; background-color: #10B981 !important; box-shadow: 0 0 8px rgba(16, 185, 129, 0.65) !important; }';
                   (document.head || document.documentElement).appendChild(st);
                 }
 
@@ -310,8 +353,12 @@ class ExternalWebViewActivity : ComponentActivity() {
                 var tgTextRe = /^join\s+(our\s+)?telegram(\s+channel)?\s*[\u2190-\u21ff\u2700-\u27bf\ufe0f]*$/i;
                 var tgHrefRe = /^(tg:|https?:\/\/(www\.)?(t\.me|telegram\.me|telegram\.dog|telegram\.org)\b)/i;
                 var devApiRe = /^developer\s+api$/i;
+                var navApiRe = /^api$/i;
+                var apiKeyHintRe = /(have\s+an\s+api\s+key|unlock\s+unlimited\s+viewing)/i;
                 var headingFullRe = /omar[\s-]*thing\s+user\s+finder/ig;
+                var liveBrandRe = /omar[\s-]*thing\s*\/\s*live/ig;
                 var headingBrandRe = /omar[\s-]*thing/ig;
+                var accentBtnRe = /\b(fetch\s*(data|user)|watch\s*live|view\s*stories|view\s*highlights|download|lookup|search|analyze|track)\b/i;
 
                 function cleanText(el) {
                   return (el && (el.innerText || el.textContent) || '').replace(/\s+/g, ' ').trim();
@@ -322,7 +369,10 @@ class ExternalWebViewActivity : ComponentActivity() {
                   if (node.nodeType === 3) {
                     var val = node.nodeValue || '';
                     if (/omar[\s-]*thing/i.test(val)) {
-                      var updated = val.replace(headingFullRe, 'TikTok User Finder').replace(headingBrandRe, 'TikTok');
+                      var updated = val
+                        .replace(liveBrandRe, 'Dk thing live')
+                        .replace(headingFullRe, 'TikTok User Finder')
+                        .replace(headingBrandRe, 'TikTok');
                       if (updated !== val) node.nodeValue = updated;
                     }
                     return;
@@ -336,19 +386,151 @@ class ExternalWebViewActivity : ComponentActivity() {
 
                 function renameOmarThingTitle() {
                   try {
-                    if (document.title && /omar[\s-]*thing\s+user\s+finder/i.test(document.title)) {
+                    if (document.title && /omar[\s-]*thing\s*\/\s*live/i.test(document.title)) {
+                      document.title = document.title.replace(liveBrandRe, 'Dk thing live');
+                    } else if (document.title && /omar[\s-]*thing\s+user\s+finder/i.test(document.title)) {
                       document.title = document.title.replace(headingFullRe, 'TikTok User Finder');
                     } else if (document.title && /omar[\s-]*thing/i.test(document.title)) {
                       document.title = document.title.replace(headingBrandRe, 'TikTok');
                     }
                   } catch (e) {}
 
-                  var headings = document.querySelectorAll('h1, h2, h3, [role="heading"]');
+                  var headings = document.querySelectorAll('h1, h2, h3, [role="heading"], header a, header span, header div, nav a, nav span');
                   for (var hi = 0; hi < headings.length; hi++) {
                     var h = headings[hi];
                     var ht = cleanText(h);
-                    if (!ht || !/omar[\s-]*thing/i.test(ht)) continue;
+                    if (!ht || ht.length > 100 || !/omar[\s-]*thing/i.test(ht)) continue;
                     replaceHeadingTextNodes(h);
+                  }
+                }
+
+                function replaceOsintPlaceholder() {
+                  var inputs = document.querySelectorAll('input[placeholder]');
+                  for (var i = 0; i < inputs.length; i++) {
+                    var ph = (inputs[i].getAttribute('placeholder') || '').trim().toLowerCase();
+                    if (ph === 'osint' || ph === '@osint') {
+                      inputs[i].setAttribute('placeholder', 'Enter TikTok username');
+                    }
+                  }
+                }
+
+                function hideApiNavAndKeyRow() {
+                  // Hide top-right "api" link/button in header/nav (without touching "tools" or gear icon)
+                  var navItems = document.querySelectorAll('header a, header button, header [role="button"], nav a, nav button');
+                  for (var ni = 0; ni < navItems.length; ni++) {
+                    var item = navItems[ni];
+                    if (item.getAttribute('data-mexi-hidden') === '1') continue;
+                    var nt = cleanText(item);
+                    if (nt && navApiRe.test(nt)) {
+                      hideEl(item);
+                    }
+                  }
+
+                  // Hide "have an API key? unlock unlimited viewing" row below watch live button
+                  var keyEls = document.querySelectorAll('a, button, [role="button"], p, div, span');
+                  for (var ki = 0; ki < keyEls.length; ki++) {
+                    var kel = keyEls[ki];
+                    if (kel.getAttribute('data-mexi-hidden') === '1') continue;
+                    if (kel.closest && kel.closest('[data-mexi-hidden="1"]')) continue;
+                    if (skipTags[kel.tagName] || isProtected(kel)) continue;
+                    var kt = cleanText(kel);
+                    if (!kt || kt.length > 120) continue;
+                    if (apiKeyHintRe.test(kt)) {
+                      hideWithEmptyWrapper(kel);
+                    }
+                  }
+                }
+
+                function isPinkOrPurpleColor(colorStr) {
+                  if (!colorStr) return false;
+                  var m = colorStr.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+                  if (!m) return false;
+                  var r = parseInt(m[1], 10);
+                  var g = parseInt(m[2], 10);
+                  var b = parseInt(m[3], 10);
+                  // Pink/rose (high R, lower G, moderate-high B) or lavender/purple (moderate-high R, lower G, high B)
+                  if (r >= 170 && b >= 120 && g <= r - 25 && g <= b - 10) return true;
+                  return false;
+                }
+
+                function applyFreshUiTheme() {
+                  // Primary action buttons -> emerald green #10B981 with crisp white text & icon
+                  var btns = document.querySelectorAll('button, [role="button"], input[type="submit"]');
+                  for (var bi = 0; bi < btns.length; bi++) {
+                    var btn = btns[bi];
+                    if (btn.closest && btn.closest('#mexi-paid-status-wrap, [data-mexi-hidden="1"]')) continue;
+                    var bt = cleanText(btn);
+                    if (!bt || bt.length > 40) continue;
+                    if (!accentBtnRe.test(bt)) continue;
+                    if (/developer\s*api|telegram|feedback|api\s*key|copy|paste|history|tools/i.test(bt)) continue;
+                    if (btn.getAttribute('data-mexi-accent-btn') !== '1') {
+                      btn.setAttribute('data-mexi-accent-btn', '1');
+                      btn.style.setProperty('background', '#10B981', 'important');
+                      btn.style.setProperty('background-color', '#10B981', 'important');
+                      btn.style.setProperty('background-image', 'none', 'important');
+                      btn.style.setProperty('border-color', '#059669', 'important');
+                      btn.style.setProperty('color', '#FFFFFF', 'important');
+                    }
+                  }
+
+                  // Headings & pink/purple accent spans -> crisp emerald #34D399
+                  var headingEls = document.querySelectorAll('h1, h1 span, h2, h2 span');
+                  for (var hi = 0; hi < headingEls.length; hi++) {
+                    var hel = headingEls[hi];
+                    if (hel.closest && hel.closest('[data-mexi-hidden="1"]')) continue;
+                    var hText = cleanText(hel);
+                    if (!hText) continue;
+                    var isFullFinder = /^tiktok\s+user\s+finder$/i.test(hText);
+                    var isLiveSpan = hel.tagName === 'SPAN' && /tiktok\s+live/i.test(hText);
+                    var isTarget = isFullFinder || isLiveSpan;
+                    if (!isTarget && hel.tagName === 'SPAN' && window.getComputedStyle) {
+                      try {
+                        isTarget = isPinkOrPurpleColor(window.getComputedStyle(hel).color);
+                      } catch (e) {}
+                    }
+                    if (!isTarget && (hel.tagName === 'H1' || hel.tagName === 'H2') && (!hel.querySelector || !hel.querySelector('span')) && window.getComputedStyle) {
+                      try {
+                        isTarget = isPinkOrPurpleColor(window.getComputedStyle(hel).color);
+                      } catch (e) {}
+                    }
+                    if (isTarget) {
+                      hel.setAttribute('data-mexi-accent-text', '1');
+                    }
+                  }
+
+                  // Status dot beside "Dk thing live" in header -> emerald dot
+                  var headerNodes = document.querySelectorAll('header span, header i, header div');
+                  for (var di = 0; di < headerNodes.length; di++) {
+                    var hn = headerNodes[di];
+                    if (cleanText(hn)) continue;
+                    if (!hn.getBoundingClientRect) continue;
+                    var hr = hn.getBoundingClientRect();
+                    if (hr.width >= 4 && hr.width <= 18 && hr.height >= 4 && hr.height <= 18) {
+                      try {
+                        var bg = window.getComputedStyle(hn).backgroundColor;
+                        if (isPinkOrPurpleColor(bg)) {
+                          hn.setAttribute('data-mexi-accent-dot', '1');
+                        }
+                      } catch (e) {}
+                    }
+                  }
+
+                  // Input wrapper & main results/player card -> clean obsidian slate surface
+                  var mainInput = findMainInput();
+                  if (mainInput) {
+                    var wrap = mainInput.parentElement;
+                    for (var wi = 0; wi < 2 && wrap && wrap !== document.body; wi++) {
+                      var wr = wrap.getBoundingClientRect ? wrap.getBoundingClientRect() : null;
+                      if (wr && wr.height <= 80 && cleanText(wrap).length <= 60) {
+                        wrap.setAttribute('data-mexi-surface', '1');
+                        break;
+                      }
+                      wrap = wrap.parentElement;
+                    }
+                    var resBox = findResultsBox(mainInput);
+                    if (resBox && resBox.getAttribute('data-mexi-hidden') !== '1') {
+                      resBox.setAttribute('data-mexi-surface', '1');
+                    }
                   }
                 }
 
@@ -632,9 +814,12 @@ class ExternalWebViewActivity : ComponentActivity() {
                   if (!isOmarThingPage()) return;
                   renameOmarThingTitle();
                   renameFetchDataButton();
+                  replaceOsintPlaceholder();
                   hideTabsBar();
                   hideMiddleItems();
+                  hideApiNavAndKeyRow();
                   hideBelowResults();
+                  applyFreshUiTheme();
                 }
 
                 runHideScan();

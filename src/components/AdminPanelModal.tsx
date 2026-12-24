@@ -1913,7 +1913,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                         setApkVersionInput('1.1.3');
                       }
                       setApkUrlInput(GITHUB_LATEST_APK_URL);
-                      setApkNotesInput('Removed tabs bar, subtitle, Telegram link & Developer API cleanly');
+                      setApkNotesInput('Updated UI theme, Dk thing live, Fetch User & clean layout');
                       setErrorMessage(null);
                       setStatusMessage('Auto-filled latest GitHub Release APK link. Upload the APK in Releases, then tap Publish Update.');
                     }}
