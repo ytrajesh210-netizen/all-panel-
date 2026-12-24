@@ -87,6 +87,7 @@ export interface CommunityUser {
   username: string;
   displayName: string;
   avatarColor: string;
+  avatarUrl?: string;
   bio: string;
   updatedAt: number;
 }
@@ -97,6 +98,7 @@ export interface CommunityPost {
   authorUsername: string;
   authorName: string;
   authorAvatarColor: string;
+  authorAvatarUrl?: string;
   text: string;
   imageDataUrl?: string;
   createdAt: number;

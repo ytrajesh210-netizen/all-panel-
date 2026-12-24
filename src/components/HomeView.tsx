@@ -17,6 +17,7 @@ import {
   CommunityFollow,
   CommunityPost,
   CommunityReaction,
+  CommunityUser,
 } from '../types';
 import {
   compressImageFileToDataUrl,
@@ -99,6 +100,7 @@ interface HomeViewProps {
   currentAvatarColor: string;
   currentAvatarUrl?: string;
   isOwner: boolean;
+  users?: CommunityUser[];
   posts: CommunityPost[];
   follows: CommunityFollow[];
   likes: CommunityReaction[];
@@ -135,6 +137,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   currentAvatarColor,
   currentAvatarUrl = '',
   isOwner,
+  users = [],
   posts,
   follows,
   likes,
@@ -161,6 +164,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [busyPostId, setBusyPostId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [quickAvatarError, setQuickAvatarError] = useState(false);
+  const [brokenAvatarMap, setBrokenAvatarMap] = useState<Record<string, boolean>>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -168,6 +172,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
   }, [currentAvatarUrl]);
 
   const cleanMyUsername = normalizeAccessUsername(currentUsername);
+
+  const userByUid = useMemo(() => {
+    const map = new Map<string, CommunityUser>();
+    for (const u of users) {
+      map.set(u.uid, u);
+    }
+    return map;
+  }, [users]);
+
+  const userByUsername = useMemo(() => {
+    const map = new Map<string, CommunityUser>();
+    for (const u of users) {
+      const key = normalizeAccessUsername(u.username);
+      if (key) map.set(key, u);
+    }
+    return map;
+  }, [users]);
 
   const followingUidSet = useMemo(() => {
     const set = new Set<string>();
@@ -534,6 +555,29 @@ export const HomeView: React.FC<HomeViewProps> = ({
               const saveCount = isShowcase ? (saved ? 1 : 0) : saveCountMap[post.id] || 0;
               const sharedNow = sharedPostId === post.id;
 
+              const postUsernameKey = normalizeAccessUsername(post.authorUsername);
+              const isAvatarMine =
+                !isShowcase &&
+                (post.authorUid === currentUid ||
+                  (Boolean(cleanMyUsername) && postUsernameKey === cleanMyUsername));
+              const matchedAuthor = !isShowcase
+                ? userByUid.get(post.authorUid) ||
+                  (postUsernameKey ? userByUsername.get(postUsernameKey) : undefined)
+                : undefined;
+              const resolvedPostAvatarUrl =
+                (isAvatarMine ? currentAvatarUrl : '') ||
+                matchedAuthor?.avatarUrl ||
+                post.authorAvatarUrl ||
+                '';
+              const resolvedPostAvatarColor =
+                (isAvatarMine ? currentAvatarColor : '') ||
+                matchedAuthor?.avatarColor ||
+                post.authorAvatarColor ||
+                '#5458F7';
+              const avatarErrorKey = `${post.id}::${resolvedPostAvatarUrl}`;
+              const showPostAvatarImg =
+                Boolean(resolvedPostAvatarUrl) && !brokenAvatarMap[avatarErrorKey];
+
               return (
                 <article
                   key={post.id}
@@ -543,10 +587,24 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <div className="flex items-center justify-between gap-2.5">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div
-                        className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0"
-                        style={{ backgroundColor: post.authorAvatarColor }}
+                        className="w-9 h-9 rounded-full overflow-hidden flex items-center justify-center text-xs font-bold text-white shrink-0"
+                        style={{ backgroundColor: resolvedPostAvatarColor }}
                       >
-                        {post.authorName.charAt(0).toUpperCase() || 'M'}
+                        {showPostAvatarImg ? (
+                          <img
+                            src={resolvedPostAvatarUrl}
+                            alt={post.authorName}
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setBrokenAvatarMap((prev) =>
+                                prev[avatarErrorKey] ? prev : { ...prev, [avatarErrorKey]: true }
+                              )
+                            }
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          post.authorName.charAt(0).toUpperCase() || 'M'
+                        )}
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-1">

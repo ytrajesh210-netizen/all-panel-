@@ -32,6 +32,7 @@ import {
   CommunityFollow,
   CommunityPost,
   CommunityReaction,
+  CommunityUser,
   ThemeMode,
   UserAccessGrant,
   UserProfile,
@@ -55,6 +56,7 @@ interface ProfileViewProps {
   currentUser: User;
   isOwner: boolean;
   userAccessGrant: UserAccessGrant | null;
+  users?: CommunityUser[];
   posts: CommunityPost[];
   follows: CommunityFollow[];
   likes: CommunityReaction[];
@@ -105,6 +107,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   currentUser,
   isOwner,
   userAccessGrant,
+  users = [],
   posts,
   follows,
   likes,
@@ -128,6 +131,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [nameInput, setNameInput] = useState(profile.name);
   const [bioInput, setBioInput] = useState(profile.bio);
   const [avatarImgError, setAvatarImgError] = useState(false);
+  const [brokenAvatarMap, setBrokenAvatarMap] = useState<Record<string, boolean>>({});
   const [photoUpdating, setPhotoUpdating] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
   const [copiedUsername, setCopiedUsername] = useState(false);
@@ -190,6 +194,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       setPhotoUpdating(false);
     }
   };
+
+  const userByUid = useMemo(() => {
+    const map = new Map<string, CommunityUser>();
+    for (const u of users) {
+      map.set(u.uid, u);
+    }
+    return map;
+  }, [users]);
+
+  const userByUsername = useMemo(() => {
+    const map = new Map<string, CommunityUser>();
+    for (const u of users) {
+      const key = normalizeAccessUsername(u.username);
+      if (key) map.set(key, u);
+    }
+    return map;
+  }, [users]);
 
   // Followers, Following, Friends (mutual follows — matched by uid or username)
   const followerRows = useMemo(
@@ -768,6 +789,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               const isMine = post.authorUid === currentUser.uid;
               const likeTotal = likeCountsByPost[post.id] || 0;
 
+              const postUsernameKey = normalizeAccessUsername(post.authorUsername);
+              const isAvatarMine =
+                isMine || (Boolean(cleanUsername) && postUsernameKey === cleanUsername);
+              const matchedAuthor =
+                userByUid.get(post.authorUid) ||
+                (postUsernameKey ? userByUsername.get(postUsernameKey) : undefined);
+              const resolvedPostAvatarUrl =
+                (isAvatarMine ? effectiveAvatarUrl : '') ||
+                matchedAuthor?.avatarUrl ||
+                post.authorAvatarUrl ||
+                '';
+              const resolvedPostAvatarColor =
+                (isAvatarMine ? resolvedAvatarColor : '') ||
+                matchedAuthor?.avatarColor ||
+                post.authorAvatarColor ||
+                '#5458F7';
+              const avatarErrorKey = `${post.id}::${resolvedPostAvatarUrl}`;
+              const showPostAvatarImg =
+                Boolean(resolvedPostAvatarUrl) && !brokenAvatarMap[avatarErrorKey];
+
               return (
                 <div
                   key={post.id}
@@ -780,10 +821,24 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
                     >
                       <div
-                        className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0"
-                        style={{ backgroundColor: post.authorAvatarColor }}
+                        className="w-7 h-7 rounded-full overflow-hidden flex items-center justify-center text-[11px] font-bold text-white shrink-0"
+                        style={{ backgroundColor: resolvedPostAvatarColor }}
                       >
-                        {post.authorName.charAt(0).toUpperCase() || 'M'}
+                        {showPostAvatarImg ? (
+                          <img
+                            src={resolvedPostAvatarUrl}
+                            alt={post.authorName}
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setBrokenAvatarMap((prev) =>
+                                prev[avatarErrorKey] ? prev : { ...prev, [avatarErrorKey]: true }
+                              )
+                            }
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          post.authorName.charAt(0).toUpperCase() || 'M'
+                        )}
                       </div>
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
@@ -925,14 +980,43 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 {sheetPeople.map((person) => {
                   const isFollowing = followingUidSet.has(person.uid);
                   const isFriend = isFollowing && followerUidSet.has(person.uid);
+                  const personUsernameKey = normalizeAccessUsername(person.username);
+                  const matchedPerson =
+                    userByUid.get(person.uid) ||
+                    (personUsernameKey ? userByUsername.get(personUsernameKey) : undefined);
+                  const personAvatarUrl = matchedPerson?.avatarUrl || '';
+                  const personAvatarColor =
+                    matchedPerson?.avatarColor ||
+                    getUserAvatarColor(personUsernameKey || person.uid);
+                  const personErrorKey = `conn_${person.uid}::${personAvatarUrl}`;
+                  const showPersonAvatarImg =
+                    Boolean(personAvatarUrl) && !brokenAvatarMap[personErrorKey];
+
                   return (
                     <div
                       key={person.uid}
                       className="rounded-2xl bg-slate-50 dark:bg-[#0D111B] border border-slate-200/80 dark:border-[#1E2638] px-3.5 py-2.5 flex items-center justify-between gap-3"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-9 h-9 rounded-full bg-[#1E6F2B] text-white text-xs font-bold flex items-center justify-center shrink-0">
-                          {person.displayName.charAt(0).toUpperCase() || 'M'}
+                        <div
+                          className="w-9 h-9 rounded-full overflow-hidden text-white text-xs font-bold flex items-center justify-center shrink-0"
+                          style={{ backgroundColor: personAvatarColor }}
+                        >
+                          {showPersonAvatarImg ? (
+                            <img
+                              src={personAvatarUrl}
+                              alt={person.displayName}
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setBrokenAvatarMap((prev) =>
+                                  prev[personErrorKey] ? prev : { ...prev, [personErrorKey]: true }
+                                )
+                              }
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            person.displayName.charAt(0).toUpperCase() || 'M'
+                          )}
                         </div>
                         <div className="min-w-0">
                           <div className="text-xs font-bold text-slate-900 dark:text-white truncate">

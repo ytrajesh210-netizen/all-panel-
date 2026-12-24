@@ -771,23 +771,71 @@ class ExternalWebViewActivity : ComponentActivity() {
                     if (hasProtectedLiveContent(el, mainInput, resultsBox)) continue;
                     var t = cleanText(el);
                     if (!t || t.length > 700) continue;
-                    if (!bottomSectionRe.test(t)) continue;
+                    var isFaqHeading = /^\s*faq\s*$/i.test(t);
+                    if (!isFaqHeading && !bottomSectionRe.test(t)) continue;
                     // Never hide a wrapper that also contains live stream/chat/gifts/past lives
                     if (liveContentKeepRe.test(t)) continue;
                     var target = el;
-                    var par = el.parentElement;
-                    for (var d = 0; d < 3 && par && par !== document.body && par !== document.documentElement; d++) {
-                      if (hasProtectedLiveContent(par, mainInput, resultsBox)) break;
-                      var pt = cleanText(par);
-                      if (!pt || pt.length > 900) break;
-                      if (liveContentKeepRe.test(pt)) break;
-                      if (resultsBox && par.contains && par.contains(resultsBox)) break;
-                      target = par;
-                      par = par.parentElement;
+                    if (!isFaqHeading) {
+                      var par = el.parentElement;
+                      for (var d = 0; d < 3 && par && par !== document.body && par !== document.documentElement; d++) {
+                        if (hasProtectedLiveContent(par, mainInput, resultsBox)) break;
+                        var pt = cleanText(par);
+                        if (!pt || pt.length > 900) break;
+                        if (liveContentKeepRe.test(pt)) break;
+                        if (resultsBox && par.contains && par.contains(resultsBox)) break;
+                        target = par;
+                        par = par.parentElement;
+                      }
                     }
                     if (target.getAttribute('data-mexi-hidden') !== '1') {
                       target.setAttribute('data-mexi-hidden', '1');
                       target.style.setProperty('display', 'none', 'important');
+                    }
+                  }
+
+                  // Hard cutoff on Live Viewer: keep "45 free minutes / hour. Watch free, or paste an API key for unlimited access."
+                  // as the very last visible item and hide FAQ / everything below it so scroll stops cleanly right there.
+                  var freeMinRe = /45\s+free\s+minutes\s*\/\s*hour/i;
+                  var stopCard = null;
+                  var candNodes = document.querySelectorAll('div, li, article, p, section');
+                  for (var ci = 0; ci < candNodes.length; ci++) {
+                    var cn = candNodes[ci];
+                    if (cn.getAttribute('data-mexi-hidden') === '1') continue;
+                    if (skipTags[cn.tagName]) continue;
+                    var ct = cleanText(cn);
+                    if (!ct || ct.length > 220 || !freeMinRe.test(ct)) continue;
+                    if (liveContentKeepRe.test(ct)) continue;
+                    stopCard = cn;
+                    var upNode = cn.parentElement;
+                    for (var u = 0; u < 3 && upNode && upNode !== document.body && upNode !== document.documentElement; u++) {
+                      if (skipTags[upNode.tagName]) break;
+                      var ut = cleanText(upNode);
+                      if (!ut || ut.length > 220 || liveContentKeepRe.test(ut)) break;
+                      stopCard = upNode;
+                      upNode = upNode.parentElement;
+                    }
+                    break;
+                  }
+                  if (stopCard) {
+                    var walk = stopCard;
+                    while (walk && walk !== document.documentElement) {
+                      var next = walk.nextElementSibling;
+                      while (next) {
+                        if (!hasProtectedLiveContent(next, mainInput, resultsBox) && next.getAttribute('data-mexi-hidden') !== '1') {
+                          next.setAttribute('data-mexi-hidden', '1');
+                          next.style.setProperty('display', 'none', 'important');
+                        }
+                        next = next.nextElementSibling;
+                      }
+                      if (walk.parentElement && walk.parentElement !== document.documentElement) {
+                        walk.parentElement.style.setProperty('padding-bottom', '16px', 'important');
+                        walk.parentElement.style.setProperty('margin-bottom', '0px', 'important');
+                      }
+                      walk = walk.parentElement;
+                    }
+                    if (document.body) {
+                      document.body.style.setProperty('padding-bottom', '16px', 'important');
                     }
                   }
                 }

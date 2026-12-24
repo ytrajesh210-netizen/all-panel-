@@ -21,6 +21,7 @@ import {
 } from './firebase';
 import {
   deleteCommunityPostFromCloud,
+  prepareAvatarForCloud,
   publishCommunityPostInCloud,
   subscribeToCommunityFeed,
   toggleFollowUserInCloud,
@@ -383,14 +384,22 @@ export default function App() {
 
   useEffect(() => {
     if (!authReady || !currentUser) return;
-    upsertCommunityUserProfile({
-      uid: currentUser.uid,
-      username: currentUsername || 'mexi_user',
-      displayName: currentDisplayName,
-      avatarColor: currentAvatarColor,
-      bio: profile.bio || '',
-    }).catch(() => undefined);
-  }, [authReady, currentUser, currentUsername, currentDisplayName, currentAvatarColor, profile.bio]);
+    let cancelled = false;
+    prepareAvatarForCloud(currentAvatarUrl).then((cloudAvatarUrl) => {
+      if (cancelled) return;
+      upsertCommunityUserProfile({
+        uid: currentUser.uid,
+        username: currentUsername || 'mexi_user',
+        displayName: currentDisplayName,
+        avatarColor: currentAvatarColor,
+        avatarUrl: cloudAvatarUrl || undefined,
+        bio: profile.bio || '',
+      }).catch(() => undefined);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, currentUser, currentUsername, currentDisplayName, currentAvatarColor, currentAvatarUrl, profile.bio]);
 
   useEffect(() => {
     if (!currentUser) {
@@ -894,11 +903,13 @@ export default function App() {
 
   const handlePublishCommunityPost = async (input: { text: string; imageDataUrl?: string }) => {
     if (!currentUser) return;
+    const cloudAvatarUrl = await prepareAvatarForCloud(currentAvatarUrl);
     await publishCommunityPostInCloud({
       authorUid: currentUser.uid,
       authorUsername: currentUsername || 'mexi_user',
       authorName: currentDisplayName,
       authorAvatarColor: currentAvatarColor,
+      authorAvatarUrl: cloudAvatarUrl || undefined,
       text: input.text,
       imageDataUrl: input.imageDataUrl,
     });
@@ -1086,6 +1097,7 @@ export default function App() {
                   currentAvatarColor={currentAvatarColor}
                   currentAvatarUrl={currentAvatarUrl}
                   isOwner={isOwner}
+                  users={communityUsers}
                   posts={communityPosts}
                   follows={communityFollows}
                   likes={communityLikes}
@@ -1144,6 +1156,7 @@ export default function App() {
                   currentUser={activeUser}
                   isOwner={isOwner}
                   userAccessGrant={currentUserAccess}
+                  users={communityUsers}
                   posts={communityPosts}
                   follows={communityFollows}
                   likes={communityLikes}
