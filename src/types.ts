@@ -165,6 +165,7 @@ declare global {
       openExternalUrl?: (url: string) => void;
       getAppVersionName?: () => string;
       getAppVersionCode?: () => number;
+      setSystemBars?: (topHex: string, bottomHex?: string) => void;
     };
     __mexiResolveGoogleAuth?: (idToken: string | null, errorMsg: string | null) => void;
     __mexiSetImeBottom?: (bottomPx: number) => void;

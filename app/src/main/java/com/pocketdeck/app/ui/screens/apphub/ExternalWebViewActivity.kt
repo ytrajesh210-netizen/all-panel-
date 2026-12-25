@@ -130,6 +130,9 @@ class ExternalWebViewActivity : ComponentActivity() {
     private var rootLayoutRef: View? = null
     private var verticalHostRef: View? = null
     private var webContainerRef: View? = null
+    private var statusBarSpacerRef: View? = null
+    private var navBarSpacerRef: View? = null
+    private var lastScrollBarSyncMs: Long = 0L
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var pageLoadFailed = false
@@ -146,6 +149,10 @@ class ExternalWebViewActivity : ComponentActivity() {
     private var pendingGeolocationCallback: GeolocationPermissions.Callback? = null
     private var pendingGeolocationOrigin: String? = null
     private var pendingFilePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingFileChooserParams: WebChromeClient.FileChooserParams? = null
+    private var pendingCameraCapture: PendingCameraCapture? = null
+    private var customVideoView: View? = null
+    private var customVideoCallback: WebChromeClient.CustomViewCallback? = null
 
     private val mediaPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -175,12 +182,73 @@ class ExternalWebViewActivity : ComponentActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         val callback = pendingFilePathCallback
+        val capture = pendingCameraCapture
         pendingFilePathCallback = null
+        pendingFileChooserParams = null
+        pendingCameraCapture = null
         if (callback != null) {
-            val uris = runCatching {
-                WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
-            }.getOrNull()
+            val uris = WebViewPlatformSupport.resolveFileChooserResult(
+                resultCode = result.resultCode,
+                data = result.data,
+                pendingCamera = capture
+            )
             callback.onReceiveValue(uris)
+        }
+    }
+
+    private val captureCameraPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val callback = pendingFilePathCallback
+        val params = pendingFileChooserParams
+        if (callback == null || isFinishing || isDestroyed) return@registerForActivityResult
+        launchFileChooserWithCamera(params, granted && params?.isCaptureEnabled == true)
+    }
+
+    private fun launchFileChooserWithCamera(
+        params: WebChromeClient.FileChooserParams?,
+        preferCameraOnly: Boolean
+    ): Boolean {
+        val isVideo = WebViewPlatformSupport.acceptsVideoOnly(params)
+        val allowCamera = WebViewPlatformSupport.isCameraGranted(this) &&
+            (isVideo || WebViewPlatformSupport.acceptsImageOrAny(params))
+        val capture = if (allowCamera) {
+            WebViewPlatformSupport.createCameraCapture(this, isVideo)
+        } else {
+            null
+        }
+        pendingCameraCapture = capture
+        val chooserIntent = WebViewPlatformSupport.buildFileChooserIntent(
+            context = this,
+            params = params,
+            pendingCamera = capture,
+            preferCameraOnly = preferCameraOnly && capture != null
+        )
+        return try {
+            fileChooserLauncher.launch(chooserIntent)
+            true
+        } catch (_: Exception) {
+            pendingFilePathCallback?.onReceiveValue(null)
+            pendingFilePathCallback = null
+            pendingFileChooserParams = null
+            pendingCameraCapture = null
+            false
+        }
+    }
+
+    private fun exitFullscreenVideo() {
+        val view = customVideoView
+        val cb = customVideoCallback
+        customVideoView = null
+        customVideoCallback = null
+        if (view != null) {
+            runCatching { (view.parent as? ViewGroup)?.removeView(view) }
+            runCatching { view.keepScreenOn = false }
+        }
+        runCatching { cb?.onCustomViewHidden() }
+        if (!isFinishing && !isDestroyed) {
+            val ctrl = WindowCompat.getInsetsController(window, window.decorView)
+            ctrl.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 
@@ -265,48 +333,119 @@ class ExternalWebViewActivity : ComponentActivity() {
         val js = """
             (function() {
               try {
-                function parseRgb(str) {
+                function parseAnyColor(str) {
                   if (!str) return null;
-                  var m = str.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/i);
-                  if (!m) return null;
-                  var a = m[4] !== undefined ? parseFloat(m[4]) : 1;
-                  if (isNaN(a) || a < 0.85) return null;
-                  return [parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10)];
-                }
-                function findOpaqueBg(startEl) {
-                  var cur = startEl;
-                  while (cur && cur.nodeType === 1) {
-                    var c = parseRgb(window.getComputedStyle(cur).backgroundColor);
-                    if (c) return c;
-                    cur = cur.parentElement;
+                  var s = String(str).trim();
+                  if (!s || s === 'transparent' || s === 'none' || s === 'initial' || s === 'inherit') return null;
+                  var m = s.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*[,\/]\s*([\d.]+))?\s*\)/i);
+                  if (m) {
+                    var a = m[4] !== undefined ? parseFloat(m[4]) : 1;
+                    if (isNaN(a) || a < 0.15) return null;
+                    return [Math.round(parseFloat(m[1])), Math.round(parseFloat(m[2])), Math.round(parseFloat(m[3])), Math.min(1, a)];
+                  }
+                  var h6 = s.match(/#([0-9a-f]{6})\b/i);
+                  if (h6) {
+                    var v = h6[1];
+                    return [parseInt(v.slice(0,2),16), parseInt(v.slice(2,4),16), parseInt(v.slice(4,6),16), 1];
+                  }
+                  var h3 = s.match(/#([0-9a-f]{3})\b/i);
+                  if (h3) {
+                    var c = h3[1];
+                    return [parseInt(c[0]+c[0],16), parseInt(c[1]+c[1],16), parseInt(c[2]+c[2],16), 1];
                   }
                   return null;
                 }
+                function extractElColor(el) {
+                  var st = window.getComputedStyle(el);
+                  var bg = parseAnyColor(st.backgroundColor);
+                  if (bg) return bg;
+                  var bi = st.backgroundImage || '';
+                  if (bi.indexOf('gradient(') !== -1) {
+                    var gm = bi.match(/rgba?\([^)]+\)|#[0-9a-f]{6}\b|#[0-9a-f]{3}\b/i);
+                    if (gm) {
+                      var gc = parseAnyColor(gm[0]);
+                      if (gc) return gc;
+                    }
+                  }
+                  return null;
+                }
+                function resolveEffectiveBg(startEl) {
+                  var layers = [];
+                  var cur = startEl;
+                  while (cur && cur.nodeType === 1) {
+                    var c = extractElColor(cur);
+                    if (c) {
+                      layers.push(c);
+                      if (c[3] >= 0.96) break;
+                    }
+                    cur = cur.parentElement;
+                  }
+                  if (!layers.length) return null;
+                  var out;
+                  if (layers[layers.length - 1][3] >= 0.96) {
+                    var base = layers.pop();
+                    out = [base[0], base[1], base[2]];
+                  } else {
+                    var last = layers[layers.length - 1];
+                    out = [last[0], last[1], last[2]];
+                  }
+                  for (var i = layers.length - 1; i >= 0; i--) {
+                    var l = layers[i];
+                    var a = l[3];
+                    out = [
+                      Math.round(l[0] * a + out[0] * (1 - a)),
+                      Math.round(l[1] * a + out[1] * (1 - a)),
+                      Math.round(l[2] * a + out[2] * (1 - a))
+                    ];
+                  }
+                  return out;
+                }
+                function pickDominant(points) {
+                  var buckets = {};
+                  var bestKey = '';
+                  var bestCount = 0;
+                  for (var i = 0; i < points.length; i++) {
+                    var el = document.elementFromPoint(points[i][0], points[i][1]);
+                    if (!el) continue;
+                    var rgb = resolveEffectiveBg(el);
+                    if (!rgb) continue;
+                    var key = Math.round(rgb[0] / 8) + ',' + Math.round(rgb[1] / 8) + ',' + Math.round(rgb[2] / 8);
+                    if (!buckets[key]) buckets[key] = { count: 0, rgb: rgb };
+                    buckets[key].count++;
+                    if (buckets[key].count > bestCount) {
+                      bestCount = buckets[key].count;
+                      bestKey = key;
+                    }
+                  }
+                  return bestKey ? buckets[bestKey].rgb : null;
+                }
+                function toHex(rgb) {
+                  if (!rgb) return '';
+                  function p(n) { var h = Math.max(0, Math.min(255, n)).toString(16); return h.length === 1 ? '0' + h : h; }
+                  return ('#' + p(rgb[0]) + p(rgb[1]) + p(rgb[2])).toUpperCase();
+                }
                 var w = Math.max(1, window.innerWidth || 0);
-                var xs = [Math.round(w * 0.5), Math.round(w * 0.15), Math.round(w * 0.85)];
-                var rgb = null;
-                for (var i = 0; i < xs.length; i++) {
-                  var el = document.elementFromPoint(xs[i], 4);
-                  if (el) {
-                    rgb = findOpaqueBg(el);
-                    if (rgb) break;
-                  }
-                }
-                if (!rgb && document.body) rgb = findOpaqueBg(document.body);
-                if (!rgb && document.documentElement) rgb = findOpaqueBg(document.documentElement);
-                if (!rgb) {
-                  var meta = document.querySelector('meta[name="theme-color"]');
-                  var mc = meta && meta.getAttribute('content');
-                  if (mc && /^#[0-9a-f]{6}$/i.test(mc.trim())) {
-                    return mc.trim().toUpperCase();
-                  }
-                  return '';
-                }
-                function toHex(n) {
-                  var h = Math.max(0, Math.min(255, n)).toString(16);
-                  return h.length === 1 ? '0' + h : h;
-                }
-                return ('#' + toHex(rgb[0]) + toHex(rgb[1]) + toHex(rgb[2])).toUpperCase();
+                var h = Math.max(1, window.innerHeight || 0);
+                var topRgb = pickDominant([
+                  [Math.round(w * 0.5), 6],
+                  [Math.round(w * 0.15), 8],
+                  [Math.round(w * 0.85), 8],
+                  [Math.round(w * 0.5), 18],
+                  [Math.round(w * 0.25), 18]
+                ]);
+                var botRgb = pickDominant([
+                  [Math.round(w * 0.5), Math.max(1, h - 6)],
+                  [Math.round(w * 0.2), Math.max(1, h - 6)],
+                  [Math.round(w * 0.8), Math.max(1, h - 6)]
+                ]);
+                var bodyRgb = (document.body && resolveEffectiveBg(document.body)) ||
+                  (document.documentElement && resolveEffectiveBg(document.documentElement)) || null;
+                var meta = document.querySelector('meta[name="theme-color"]');
+                var mc = meta && parseAnyColor(meta.getAttribute('content'));
+                var metaHex = mc ? toHex([mc[0], mc[1], mc[2]]) : '';
+                var topHex = toHex(topRgb) || metaHex || toHex(bodyRgb);
+                var bottomHex = toHex(botRgb) || toHex(bodyRgb) || topHex;
+                return JSON.stringify({ top: topHex, bottom: bottomHex });
               } catch (e) {
                 return '';
               }
@@ -314,20 +453,46 @@ class ExternalWebViewActivity : ComponentActivity() {
         """.trimIndent()
         view.evaluateJavascript(js) { rawResult ->
             if (isFinishing || isDestroyed) return@evaluateJavascript
-            val hex = rawResult?.trim()?.trim('"').orEmpty()
-            if (!Regex("^#[0-9A-Fa-f]{6}$").matches(hex)) return@evaluateJavascript
-            val parsedColor = runCatching { Color.parseColor(hex) }.getOrNull() ?: return@evaluateJavascript
-            val lum = (0.299 * Color.red(parsedColor) +
-                0.587 * Color.green(parsedColor) +
-                0.114 * Color.blue(parsedColor))
-            val useLightBars = lum > 165.0
-            window.decorView.setBackgroundColor(parsedColor)
-            rootLayoutRef?.setBackgroundColor(parsedColor)
-            verticalHostRef?.setBackgroundColor(parsedColor)
-            webContainerRef?.setBackgroundColor(parsedColor)
+            val clean = rawResult?.trim().orEmpty()
+            if (clean.isEmpty() || clean == "null" || clean == "\"\"") return@evaluateJavascript
+            val obj = runCatching {
+                val jsonStr = if (clean.startsWith("\"") && clean.endsWith("\"")) {
+                    org.json.JSONTokener(clean).nextValue().toString()
+                } else {
+                    clean
+                }
+                JSONObject(jsonStr)
+            }.getOrNull() ?: return@evaluateJavascript
+
+            val topHex = obj.optString("top").trim()
+            val bottomHex = obj.optString("bottom").trim().ifEmpty { topHex }
+            val topColor = if (Regex("^#[0-9A-Fa-f]{6}$").matches(topHex)) {
+                runCatching { Color.parseColor(topHex) }.getOrNull()
+            } else {
+                null
+            } ?: return@evaluateJavascript
+            val bottomColor = if (Regex("^#[0-9A-Fa-f]{6}$").matches(bottomHex)) {
+                runCatching { Color.parseColor(bottomHex) }.getOrNull()
+            } else {
+                null
+            } ?: topColor
+
+            val topLum = (0.299 * Color.red(topColor) +
+                0.587 * Color.green(topColor) +
+                0.114 * Color.blue(topColor))
+            val bottomLum = (0.299 * Color.red(bottomColor) +
+                0.587 * Color.green(bottomColor) +
+                0.114 * Color.blue(bottomColor))
+
+            window.decorView.setBackgroundColor(topColor)
+            rootLayoutRef?.setBackgroundColor(topColor)
+            verticalHostRef?.setBackgroundColor(topColor)
+            statusBarSpacerRef?.setBackgroundColor(topColor)
+            navBarSpacerRef?.setBackgroundColor(bottomColor)
+            webContainerRef?.setBackgroundColor(topColor)
             val controller = WindowCompat.getInsetsController(window, window.decorView)
-            controller.isAppearanceLightStatusBars = useLightBars
-            controller.isAppearanceLightNavigationBars = useLightBars
+            controller.isAppearanceLightStatusBars = topLum > 165.0
+            controller.isAppearanceLightNavigationBars = bottomLum > 165.0
         }
     }
 
@@ -1532,6 +1697,22 @@ class ExternalWebViewActivity : ComponentActivity() {
         }
 
 
+        val statusBarSpacer = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0
+            )
+            setBackgroundColor(Color.parseColor("#0A0C10"))
+        }
+
+        val navBarSpacer = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0
+            )
+            setBackgroundColor(Color.parseColor("#0A0C10"))
+        }
+
         val webContainer = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1733,13 +1914,7 @@ class ExternalWebViewActivity : ComponentActivity() {
                     if ((scheme == "http" || scheme == "https") && !isWhatsappHttp) {
                         return false
                     }
-                    runCatching {
-                        startActivity(
-                            Intent(Intent.ACTION_VIEW, targetUri).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                        )
-                    }
+                    WebViewPlatformSupport.openExternalUri(this@ExternalWebViewActivity, targetUri)
                     return true
                 }
 
@@ -1759,7 +1934,19 @@ class ExternalWebViewActivity : ComponentActivity() {
                     injectPaidStatusAndLogoutHook(view)
                     hideOmarThingSections(view)
                     syncSystemBarsToPage(view)
-                    mainHandler.postDelayed({ syncSystemBarsToPage(view) }, 600L)
+                    mainHandler.postDelayed({ syncSystemBarsToPage(view) }, 250L)
+                    mainHandler.postDelayed({ syncSystemBarsToPage(view) }, 800L)
+                    mainHandler.postDelayed({ syncSystemBarsToPage(view) }, 1800L)
+                }
+
+                override fun doUpdateVisitedHistory(
+                    view: WebView?,
+                    url: String?,
+                    isReload: Boolean
+                ) {
+                    super.doUpdateVisitedHistory(view, url, isReload)
+                    syncSystemBarsToPage(view)
+                    mainHandler.postDelayed({ syncSystemBarsToPage(view) }, 300L)
                 }
 
                 override fun onReceivedError(
@@ -1817,6 +2004,36 @@ class ExternalWebViewActivity : ComponentActivity() {
                     pendingGeolocationOrigin = null
                 }
 
+                override fun onShowCustomView(
+                    view: View?,
+                    callback: CustomViewCallback?
+                ) {
+                    if (view == null) return
+                    if (customVideoView != null) {
+                        runCatching { callback?.onCustomViewHidden() }
+                        return
+                    }
+                    customVideoView = view
+                    customVideoCallback = callback
+                    view.keepScreenOn = true
+                    view.setBackgroundColor(Color.BLACK)
+                    (window.decorView as? ViewGroup)?.addView(
+                        view,
+                        ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    )
+                    val ctrl = WindowCompat.getInsetsController(window, window.decorView)
+                    ctrl.systemBarsBehavior =
+                        androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    ctrl.hide(WindowInsetsCompat.Type.systemBars())
+                }
+
+                override fun onHideCustomView() {
+                    exitFullscreenVideo()
+                }
+
                 override fun onShowFileChooser(
                     webView: WebView?,
                     filePathCallback: ValueCallback<Array<Uri>>?,
@@ -1825,21 +2042,19 @@ class ExternalWebViewActivity : ComponentActivity() {
                     pendingFilePathCallback?.onReceiveValue(null)
                     val callback = filePathCallback ?: return false
                     pendingFilePathCallback = callback
-                    val chooserIntent = runCatching { fileChooserParams?.createIntent() }.getOrNull()
-                        ?: Intent(Intent.ACTION_GET_CONTENT).apply {
-                            addCategory(Intent.CATEGORY_OPENABLE)
-                            type = "*/*"
-                        }
-                    return try {
-                        fileChooserLauncher.launch(chooserIntent)
-                        true
-                    } catch (_: Exception) {
-                        pendingFilePathCallback?.onReceiveValue(null)
-                        pendingFilePathCallback = null
-                        false
+                    pendingFileChooserParams = fileChooserParams
+                    if (fileChooserParams?.isCaptureEnabled == true && !WebViewPlatformSupport.isCameraGranted(this@ExternalWebViewActivity)) {
+                        captureCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        return true
                     }
+                    return launchFileChooserWithCamera(
+                        fileChooserParams,
+                        fileChooserParams?.isCaptureEnabled == true
+                    )
                 }
             }
+
+            WebViewPlatformSupport.attachDownloadListener(this@ExternalWebViewActivity, this)
 
             if (checkOnline()) {
                 loadTargetUrlCleanly(this, initialUrl)
@@ -1849,18 +2064,41 @@ class ExternalWebViewActivity : ComponentActivity() {
         rootLayoutRef = rootLayout
         verticalHostRef = verticalHost
         webContainerRef = webContainer
+        statusBarSpacerRef = statusBarSpacer
+        navBarSpacerRef = navBarSpacer
         webView = web
+        web.setOnScrollChangeListener { _, _, _, _, _ ->
+            val now = System.currentTimeMillis()
+            if (now - lastScrollBarSyncMs >= 220L) {
+                lastScrollBarSyncMs = now
+                syncSystemBarsToPage(web)
+            }
+        }
         webContainer.addView(web)
         webContainer.addView(progressBar)
         webContainer.addView(offlineOverlay)
+        verticalHost.addView(statusBarSpacer)
         verticalHost.addView(webContainer)
+        verticalHost.addView(navBarSpacer)
         rootLayout.addView(verticalHost)
 
         ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { view, windowInsets ->
             val sysInsets = windowInsets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
-            view.setPadding(sysInsets.left, sysInsets.top, sysInsets.right, sysInsets.bottom)
+            view.setPadding(sysInsets.left, 0, sysInsets.right, 0)
+            (statusBarSpacer.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                if (lp.height != sysInsets.top) {
+                    lp.height = sysInsets.top
+                    statusBarSpacer.layoutParams = lp
+                }
+            }
+            (navBarSpacer.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                if (lp.height != sysInsets.bottom) {
+                    lp.height = sysInsets.bottom
+                    navBarSpacer.layoutParams = lp
+                }
+            }
             WindowInsetsCompat.Builder(windowInsets)
                 .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.NONE)
                 .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.NONE)
@@ -1923,6 +2161,10 @@ class ExternalWebViewActivity : ComponentActivity() {
     }
 
     private fun handleBackNavigation() {
+        if (customVideoView != null) {
+            exitFullscreenVideo()
+            return
+        }
         val web = webView
         if (web != null && web.visibility == View.VISIBLE && web.canGoBack()) {
             web.goBack()
@@ -1961,8 +2203,11 @@ class ExternalWebViewActivity : ComponentActivity() {
         pendingGeolocationCallback = null
         pendingGeolocationOrigin = null
 
+        exitFullscreenVideo()
         pendingFilePathCallback?.onReceiveValue(null)
         pendingFilePathCallback = null
+        pendingFileChooserParams = null
+        pendingCameraCapture = null
 
         val cm = connectivityManager
         val cb = networkCallback
@@ -1981,6 +2226,8 @@ class ExternalWebViewActivity : ComponentActivity() {
         rootLayoutRef = null
         verticalHostRef = null
         webContainerRef = null
+        statusBarSpacerRef = null
+        navBarSpacerRef = null
         super.onDestroy()
     }
 

@@ -184,7 +184,7 @@ export function subscribeToCommunityFeed(
   };
 
   const unsubUsers = onSnapshot(
-    query(collection(db, USERS_COL), limit(150)),
+    query(collection(db, USERS_COL), limit(500)),
     (snap) => {
       const users: CommunityUser[] = [];
       for (const docSnap of snap.docs) {

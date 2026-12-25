@@ -1,4 +1,10 @@
-const CACHE_NAME = 'mexi-live-v95';
+const CACHE_NAME = 'mexi-live-v100';
+
+function extractEntryScript(html) {
+  if (!html) return '';
+  const match = html.match(/\/assets\/([A-Za-z0-9._-]+\.js)(?:[?#"' ]|$)/);
+  return match && match[1] ? match[1] : '';
+}
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -23,7 +29,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.includes('/api/') || url.pathname.includes('/assets/aistudio/')) return;
-  if (url.searchParams.has('__upd')) return;
+  if (url.pathname.endsWith('/sw.js') || url.pathname.endsWith('/manifest.webmanifest')) return;
+  if (url.searchParams.has('__upd') || url.searchParams.has('__v')) return;
 
   // Content-hashed Vite JS/CSS bundles: Cache-First for instant startup, never cache HTML error pages
   if (url.pathname.includes('/assets/')) {
@@ -78,22 +85,44 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // HTML / app shell: Network-First (with 2500ms timeout) so pushed updates appear automatically on open
+  // HTML / app shell: Network-First (with 3000ms timeout) so pushed updates appear automatically on open
   const isNavigation =
     req.mode === 'navigate' ||
     url.pathname.endsWith('/') ||
     url.pathname.endsWith('.html');
-  const networkTimeoutMs = isNavigation ? 2500 : 1500;
+  const networkTimeoutMs = isNavigation ? 3000 : 1500;
 
   event.respondWith(
     caches.open(CACHE_NAME).then(async (cache) => {
       const cached = await cache.match(req);
+      let cachedEntry = '';
+      if (isNavigation && cached) {
+        try {
+          cachedEntry = extractEntryScript(await cached.clone().text());
+        } catch {
+          cachedEntry = '';
+        }
+      }
+
       const networkPromise = fetch(req, { cache: 'no-store' })
-        .then((fresh) => {
+        .then(async (fresh) => {
           if (fresh && fresh.ok && !fresh.redirected) {
             const contentType = fresh.headers.get('content-type') || '';
             if (!isNavigation || contentType.includes('text/html')) {
-              cache.put(req, fresh.clone());
+              await cache.put(req, fresh.clone());
+              if (isNavigation && cachedEntry) {
+                try {
+                  const freshEntry = extractEntryScript(await fresh.clone().text());
+                  if (freshEntry && freshEntry !== cachedEntry) {
+                    const clients = await self.clients.matchAll({ type: 'window' });
+                    clients.forEach((client) => {
+                      client.postMessage({ type: 'MEXI_HTML_UPDATED', entryFile: freshEntry });
+                    });
+                  }
+                } catch {
+                  // Ignore entry diff failure
+                }
+              }
             }
           }
           return fresh;

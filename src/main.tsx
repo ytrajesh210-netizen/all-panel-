@@ -87,11 +87,24 @@ function extractEntryScriptFileFromHtml(html: string): string | null {
   return null;
 }
 
+// Clean temporary cache-busting query param added during automatic update reloads
+try {
+  const url = new URL(window.location.href);
+  if (url.searchParams.has('__v')) {
+    url.searchParams.delete('__v');
+    const clean = `${url.pathname}${url.search}${url.hash}`;
+    window.history.replaceState(null, '', clean);
+  }
+} catch {
+  // Ignore URL manipulation failures
+}
+
 if (import.meta.env.PROD) {
   const currentEntryFile = extractEntryScriptFileFromDoc();
   if (currentEntryFile) {
     try {
-      if (sessionStorage.getItem(AUTO_UPDATE_KEY) === currentEntryFile) {
+      const rawGuard = sessionStorage.getItem(AUTO_UPDATE_KEY) || '';
+      if (rawGuard.split('|')[0] === currentEntryFile) {
         sessionStorage.removeItem(AUTO_UPDATE_KEY);
       }
     } catch {
@@ -105,16 +118,69 @@ if (import.meta.env.PROD) {
   let hasReloaded = false;
   const hadController = 'serviceWorker' in navigator && Boolean(navigator.serviceWorker.controller);
 
-  const reloadOnce = () => {
+  const clearHtmlCaches = async () => {
+    if (!('caches' in window)) return;
+    try {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys.map(async (k) => {
+          const cache = await caches.open(k);
+          const reqs = await cache.keys();
+          await Promise.all(
+            reqs
+              .filter((r) => {
+                try {
+                  const p = new URL(r.url).pathname;
+                  return p.endsWith('/') || p.endsWith('.html');
+                } catch {
+                  return false;
+                }
+              })
+              .map((r) => cache.delete(r))
+          );
+        })
+      );
+    } catch {
+      // Ignore cache cleanup failure
+    }
+  };
+
+  const reloadToLatest = (bustCache: boolean) => {
     if (hasReloaded) return;
     hasReloaded = true;
-    window.location.reload();
+    if (!bustCache) {
+      window.location.reload();
+      return;
+    }
+    try {
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.set('__v', String(Date.now()));
+      window.location.replace(nextUrl.toString());
+    } catch {
+      window.location.reload();
+    }
+  };
+
+  const triggerVersionReload = async (latestEntryFile: string) => {
+    if (hasReloaded || !latestEntryFile || latestEntryFile === currentEntryFile) return;
+    const now = Date.now();
+    try {
+      const rawGuard = sessionStorage.getItem(AUTO_UPDATE_KEY) || '';
+      const [prevTarget, prevTsStr] = rawGuard.split('|');
+      const prevTs = Number(prevTsStr || 0);
+      if (prevTarget === latestEntryFile && now - prevTs < 25000) return;
+      sessionStorage.setItem(AUTO_UPDATE_KEY, `${latestEntryFile}|${now}`);
+    } catch {
+      // Ignore sessionStorage access issues
+    }
+    await clearHtmlCaches();
+    reloadToLatest(true);
   };
 
   const checkForUpdates = async (force = false) => {
     if (hasReloaded || checkInFlight || !navigator.onLine) return;
     const now = Date.now();
-    if (!force && now - lastCheckMs < 15000) return;
+    if (!force && now - lastCheckMs < 5000) return;
     lastCheckMs = now;
     checkInFlight = true;
     try {
@@ -129,47 +195,7 @@ if (import.meta.env.PROD) {
       const html = await res.text();
       const latestEntryFile = extractEntryScriptFileFromHtml(html);
       if (!latestEntryFile || latestEntryFile === currentEntryFile) return;
-
-      let prevTarget: string | null = null;
-      try {
-        prevTarget = sessionStorage.getItem(AUTO_UPDATE_KEY);
-      } catch {
-        // Ignore sessionStorage access issues
-      }
-      if (prevTarget === latestEntryFile) return;
-      try {
-        sessionStorage.setItem(AUTO_UPDATE_KEY, latestEntryFile);
-      } catch {
-        // Ignore sessionStorage access issues
-      }
-
-      if ('caches' in window) {
-        try {
-          const keys = await caches.keys();
-          await Promise.all(
-            keys.map(async (k) => {
-              const cache = await caches.open(k);
-              const reqs = await cache.keys();
-              await Promise.all(
-                reqs
-                  .filter((r) => {
-                    try {
-                      const p = new URL(r.url).pathname;
-                      return p.endsWith('/') || p.endsWith('.html');
-                    } catch {
-                      return false;
-                    }
-                  })
-                  .map((r) => cache.delete(r))
-              );
-            })
-          );
-        } catch {
-          // Ignore cache cleanup failure
-        }
-      }
-
-      reloadOnce();
+      await triggerVersionReload(latestEntryFile);
     } catch {
       // Offline or transient network error
     } finally {
@@ -180,7 +206,14 @@ if (import.meta.env.PROD) {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (hadController) {
-        reloadOnce();
+        reloadToLatest(true);
+      }
+    });
+
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      const data = event.data as { type?: string; entryFile?: string } | null;
+      if (data?.type === 'MEXI_HTML_UPDATED' && data.entryFile) {
+        void triggerVersionReload(data.entryFile);
       }
     });
 
@@ -199,26 +232,26 @@ if (import.meta.env.PROD) {
 
       window.setTimeout(() => {
         void checkForUpdates(true);
-      }, 4000);
+      }, 600);
     });
   } else {
     window.addEventListener('load', () => {
       window.setTimeout(() => {
         void checkForUpdates(true);
-      }, 4000);
+      }, 600);
     });
   }
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      void checkForUpdates(false);
+      void checkForUpdates(true);
     }
   });
   window.addEventListener('online', () => {
     void checkForUpdates(true);
   });
   window.addEventListener('mexi:shell-resume', () => {
-    void checkForUpdates(false);
+    void checkForUpdates(true);
   });
 }
 

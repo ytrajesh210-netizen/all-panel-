@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Copy, Download, ShieldCheck, X } from 'lucide-react';
+import { Download, ShieldCheck, X } from 'lucide-react';
 import { sanitizeApkDownloadUrl } from '../utils/storage';
 
 interface AppUpdateModalProps {
@@ -7,7 +7,6 @@ interface AppUpdateModalProps {
   downloadUrl: string;
   notes?: string;
   onDismissLater: () => void;
-  onMarkUpdated: () => void;
 }
 
 export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
@@ -15,9 +14,7 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
   downloadUrl,
   notes,
   onDismissLater,
-  onMarkUpdated,
 }) => {
-  const [copied, setCopied] = useState(false);
   const [downloadStarted, setDownloadStarted] = useState(false);
   const safeUrl = sanitizeApkDownloadUrl(downloadUrl);
 
@@ -38,16 +35,6 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-  };
-
-  const handleCopyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(safeUrl);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Ignore clipboard failure
-    }
   };
 
   return (
@@ -121,40 +108,6 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
           <Download className="w-4 h-4" />
           {downloadStarted ? 'Download Again' : 'Update App'}
         </button>
-
-        <div className="grid grid-cols-3 gap-2">
-          <button
-            type="button"
-            onClick={handleCopyLink}
-            className="min-h-[38px] px-2 rounded-xl bg-slate-100 dark:bg-[#1B2230] hover:bg-slate-200 dark:hover:bg-[#232C3E] text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
-          >
-            {copied ? (
-              <>
-                <Check className="w-3.5 h-3.5 text-emerald-400" />
-                Copied
-              </>
-            ) : (
-              <>
-                <Copy className="w-3.5 h-3.5" />
-                Copy Link
-              </>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={onMarkUpdated}
-            className="min-h-[38px] px-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 cursor-pointer transition-colors"
-          >
-            I&apos;ve Updated
-          </button>
-          <button
-            type="button"
-            onClick={onDismissLater}
-            className="min-h-[38px] px-2 rounded-xl bg-slate-100 dark:bg-[#1B2230] hover:bg-slate-200 dark:hover:bg-[#232C3E] text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer transition-colors"
-          >
-            Later
-          </button>
-        </div>
       </div>
     </div>
   );

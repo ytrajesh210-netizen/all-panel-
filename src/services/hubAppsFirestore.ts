@@ -57,8 +57,14 @@ function encodeVisibilityUrl(settings: HubVisibilitySettings): string {
   const apkUrl = sanitizeApkDownloadUrl(settings.latestApkUrl);
   const apkUrlParam = apkUrl ? `&apkUrl=${encodeURIComponent(apkUrl)}` : '';
   const apkNotes = (settings.latestApkNotes || '').trim().slice(0, 220);
-  const apkNotesParam = apkNotes ? `&apkNotes=${encodeURIComponent(apkNotes)}` : '';
-  return `https://visibility.mexi.local/?hideAll=${hideAll}&hideFree=${hideFree}&hidePaid=${hidePaid}${pinHash ? `&pinHash=${pinHash}` : ''}${pinnedParam}${waParam}${apkVerParam}${apkUrlParam}${apkNotesParam}`;
+  const base = `https://visibility.mexi.local/?hideAll=${hideAll}&hideFree=${hideFree}&hidePaid=${hidePaid}${pinHash ? `&pinHash=${pinHash}` : ''}${pinnedParam}${waParam}${apkVerParam}${apkUrlParam}`;
+  let safeNotes = apkNotes;
+  let result = safeNotes ? `${base}&apkNotes=${encodeURIComponent(safeNotes)}` : base;
+  while (safeNotes.length > 0 && result.length > 495) {
+    safeNotes = safeNotes.slice(0, Math.max(0, safeNotes.length - 8)).trim();
+    result = safeNotes ? `${base}&apkNotes=${encodeURIComponent(safeNotes)}` : base;
+  }
+  return result.length <= 500 ? result : base.slice(0, 500);
 }
 
 function decodeVisibilityUrl(rawUrl: string): HubVisibilitySettings {
@@ -231,7 +237,7 @@ export function subscribeToHubApps(
   ) => void,
   onError?: (err: unknown) => void
 ): () => void {
-  const q = query(collection(db, COLLECTION_PATH), limit(200));
+  const q = query(collection(db, COLLECTION_PATH), limit(1000));
   return onSnapshot(
     q,
     (snapshot) => {

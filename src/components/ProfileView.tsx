@@ -584,6 +584,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   return (
     <div className="flex flex-col h-full overflow-y-auto px-4 pt-4 pb-6 space-y-4 bg-[#F6F7FB] dark:bg-[#0A0C10]">
       <div className="relative flex items-center justify-center">
+        {availableApkUpdate && onOpenApkUpdate && (
+          <button
+            type="button"
+            onClick={onOpenApkUpdate}
+            aria-label="Update App"
+            title={`Update App (${/^v/i.test(availableApkUpdate.version) ? availableApkUpdate.version : `v${availableApkUpdate.version}`})`}
+            className="absolute left-0 w-11 h-11 rounded-xl flex items-center justify-center text-violet-600 dark:text-violet-400 hover:bg-violet-500/15 dark:hover:bg-violet-500/20 transition-colors cursor-pointer"
+          >
+            <Download className="w-4 h-4" />
+            <span
+              aria-hidden="true"
+              className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-violet-500 ring-2 ring-[#F6F7FB] dark:ring-[#0A0C10]"
+            />
+          </button>
+        )}
         <h2 className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
           Profile
         </h2>
@@ -669,31 +684,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <span className="text-[11px] text-emerald-500 font-medium mt-0.5">Friends 🤝</span>
         </button>
       </div>
-
-      {isOwner && availableApkUpdate && onOpenApkUpdate && (
-        <button
-          type="button"
-          onClick={onOpenApkUpdate}
-          className="w-full rounded-2xl bg-violet-600/12 dark:bg-violet-500/15 border border-violet-500/35 px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-violet-600/18 dark:hover:bg-violet-500/20 transition-colors cursor-pointer"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-violet-600 text-white flex items-center justify-center shrink-0">
-              <Download className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-slate-900 dark:text-white leading-tight truncate">
-                Update Available ({/^v/i.test(availableApkUpdate.version) ? availableApkUpdate.version : `v${availableApkUpdate.version}`})
-              </div>
-              <div className="text-[11px] text-violet-600 dark:text-violet-300 truncate mt-0.5">
-                Tap to download &amp; update without losing data
-              </div>
-            </div>
-          </div>
-          <span className="px-2.5 py-1.5 rounded-lg bg-violet-600 text-white text-[11px] font-bold shrink-0">
-            Update
-          </span>
-        </button>
-      )}
 
       {/* Middle Red Circle: Wallet Card with Top-Up Action (Unchanged) */}
       <div className="rounded-2xl bg-white dark:bg-[#111622] border border-slate-200/80 dark:border-[#1E2638] px-4 py-3.5 flex items-center justify-between gap-3">

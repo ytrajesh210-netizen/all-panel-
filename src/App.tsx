@@ -73,7 +73,6 @@ import {
   removeUnlockedPaidApp,
   resolveUserPasscodeHash,
   sanitizeApkDownloadUrl,
-  saveAcknowledgedApkVersion,
   saveAuthHint,
   saveCloudHubSnapshotCache,
   saveCommunitySnapshotCache,
@@ -129,7 +128,7 @@ export default function App() {
     return loadProfileForAccount(key, fallback);
   });
   const [mobileCodeOpen, setMobileCodeOpen] = useState(false);
-  const [ackApkVersion, setAckApkVersion] = useState(() => loadAcknowledgedApkVersion());
+  const [ackApkVersion] = useState(() => loadAcknowledgedApkVersion());
   const [forceApkModalOpen, setForceApkModalOpen] = useState(false);
   const [optimisticGoogleUser, setOptimisticGoogleUser] = useState<OptimisticGoogleUser | null>(null);
   const [authGateError, setAuthGateError] = useState<string | null>(null);
@@ -799,6 +798,20 @@ export default function App() {
       const shouldBeDark =
         profile.themeMode === 'dark' || (profile.themeMode === 'system' && systemDark);
       document.documentElement.classList.toggle('dark', shouldBeDark);
+      const topBarHex = shouldBeDark ? '#0A0C10' : '#F6F7FB';
+      const bottomBarHex = shouldBeDark ? '#14171F' : '#FFFFFF';
+      document.documentElement.style.backgroundColor = topBarHex;
+      if (document.body) {
+        document.body.style.backgroundColor = topBarHex;
+      }
+      let meta = document.querySelector('meta[name="theme-color"]');
+      if (!meta) {
+        meta = document.createElement('meta');
+        meta.setAttribute('name', 'theme-color');
+        document.head.appendChild(meta);
+      }
+      meta.setAttribute('content', topBarHex);
+      window.MexiNative?.setSystemBars?.(topBarHex, bottomBarHex);
     };
 
     applyTheme();
@@ -1294,11 +1307,6 @@ export default function App() {
             notes={(hubVisibility.latestApkNotes || '').trim()}
             onDismissLater={() => {
               setForceApkModalOpen(false);
-            }}
-            onMarkUpdated={() => {
-              setForceApkModalOpen(false);
-              saveAcknowledgedApkVersion(latestVer);
-              setAckApkVersion(latestVer);
             }}
           />
         );
