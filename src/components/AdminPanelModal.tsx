@@ -298,6 +298,10 @@ const GITHUB_ACTIONS_URL = 'https://github.com/ytrajesh210-netizen/all-panel-/ac
 const GITHUB_RELEASES_NEW_URL = 'https://github.com/ytrajesh210-netizen/all-panel-/releases/new';
 const GITHUB_LATEST_APK_URL =
   'https://github.com/ytrajesh210-netizen/all-panel-/releases/latest/download/app-debug.apk';
+const GITHUB_LATEST_RELEASE_API_URL =
+  'https://api.github.com/repos/ytrajesh210-netizen/all-panel-/releases/latest';
+const GITHUB_RELEASES_LIST_API_URL =
+  'https://api.github.com/repos/ytrajesh210-netizen/all-panel-/releases?per_page=1';
 
 function openExternalShortcut(url: string): void {
   if (typeof window !== 'undefined' && typeof window.MexiNative?.openExternalUrl === 'function') {
@@ -370,6 +374,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [apkUrlInput, setApkUrlInput] = useState(() => visibility.latestApkUrl || '');
   const [apkNotesInput, setApkNotesInput] = useState(() => visibility.latestApkNotes || '');
   const [savingApkUpdate, setSavingApkUpdate] = useState(false);
+  const [fetchingGithubRelease, setFetchingGithubRelease] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -556,6 +561,79 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       }
     } finally {
       setSavingApkUpdate(false);
+    }
+  };
+
+  const handleAutoFillLatestGitHubRelease = async () => {
+    setFetchingGithubRelease(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      let release: {
+        tag_name?: string;
+        name?: string;
+        body?: string;
+        assets?: Array<{ name?: string; browser_download_url?: string }>;
+      } | null = null;
+
+      const latestRes = await fetch(GITHUB_LATEST_RELEASE_API_URL, {
+        cache: 'no-store',
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+
+      if (latestRes.ok) {
+        release = await latestRes.json();
+      } else {
+        const listRes = await fetch(GITHUB_RELEASES_LIST_API_URL, {
+          cache: 'no-store',
+          headers: { Accept: 'application/vnd.github+json' },
+        });
+        if (listRes.ok) {
+          const list = await listRes.json();
+          if (Array.isArray(list) && list.length > 0) {
+            release = list[0];
+          }
+        }
+      }
+
+      if (!release) {
+        setApkUrlInput(GITHUB_LATEST_APK_URL);
+        setErrorMessage('No published GitHub Release found yet. Upload a release first or enter version manually.');
+        return;
+      }
+
+      const rawTag = String(release.tag_name || release.name || '').trim();
+      const cleanVersion = rawTag.replace(/^v(?=\d)/i, '').slice(0, 32);
+      const assets = Array.isArray(release.assets) ? release.assets : [];
+      const apkAsset =
+        assets.find((a) => typeof a?.name === 'string' && /\.apk$/i.test(a.name)) ||
+        assets.find(
+          (a) =>
+            typeof a?.browser_download_url === 'string' &&
+            /\.apk(?:[?#]|$)/i.test(a.browser_download_url)
+        );
+      const resolvedUrl =
+        sanitizeApkDownloadUrl(apkAsset?.browser_download_url || '') || GITHUB_LATEST_APK_URL;
+      const rawBody = String(release.body || '')
+        .replace(/[#*_`>]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const cleanNotes = (rawBody || String(release.name || '').trim() || `Mexi ${rawTag || cleanVersion} release`).slice(0, 220);
+
+      if (cleanVersion) {
+        setApkVersionInput(cleanVersion);
+      }
+      setApkUrlInput(resolvedUrl);
+      setApkNotesInput(cleanNotes);
+
+      const labelVer = cleanVersion ? `v${cleanVersion}` : 'latest release';
+      const assetLabel = apkAsset?.name ? ` (${apkAsset.name})` : '';
+      setStatusMessage(`Auto-filled GitHub Release ${labelVer}${assetLabel}. Tap Publish Update to push it live.`);
+    } catch {
+      setApkUrlInput(GITHUB_LATEST_APK_URL);
+      setErrorMessage('Could not fetch GitHub Release right now. Check internet connection and try again.');
+    } finally {
+      setFetchingGithubRelease(false);
     }
   };
 
@@ -2091,20 +2169,12 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      const currentVer = apkVersionInput.trim();
-                      if (!currentVer || currentVer === '1.1.0' || currentVer === '1.1.1' || currentVer === '1.1.2') {
-                        setApkVersionInput('1.1.3');
-                      }
-                      setApkUrlInput(GITHUB_LATEST_APK_URL);
-                      setApkNotesInput('Updated UI theme, Dk thing live, Fetch User & clean layout');
-                      setErrorMessage(null);
-                      setStatusMessage('Auto-filled latest GitHub Release APK link. Upload the APK in Releases, then tap Publish Update.');
-                    }}
-                    className="w-full min-h-[38px] px-3 rounded-xl bg-violet-600/15 hover:bg-violet-600/25 border border-violet-500/35 text-[11.5px] font-semibold text-violet-600 dark:text-violet-300 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                    disabled={fetchingGithubRelease}
+                    onClick={() => void handleAutoFillLatestGitHubRelease()}
+                    className="w-full min-h-[38px] px-3 rounded-xl bg-violet-600/15 hover:bg-violet-600/25 disabled:opacity-60 border border-violet-500/35 text-[11.5px] font-semibold text-violet-600 dark:text-violet-300 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                   >
                     <Zap className="w-3.5 h-3.5 shrink-0" />
-                    3. Auto-Fill Latest GitHub Link
+                    {fetchingGithubRelease ? 'Fetching GitHub Release...' : '3. Auto-Fill Latest GitHub Link'}
                   </button>
                 </div>
 
