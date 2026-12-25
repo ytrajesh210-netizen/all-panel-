@@ -141,6 +141,9 @@ export default function App() {
   const [communityUsers, setCommunityUsers] = useState<CommunityUser[]>(
     () => initialCommunityCache.users
   );
+  const [communityUsersLoaded, setCommunityUsersLoaded] = useState(false);
+  const [profileLoadedKey, setProfileLoadedKey] = useState('');
+  const [avatarResetActive, setAvatarResetActive] = useState(false);
   const [communityPosts, setCommunityPosts] = useState<CommunityPost[]>(
     () => initialCommunityCache.posts
   );
@@ -324,9 +327,13 @@ export default function App() {
   useEffect(() => {
     if (!hasEffectiveUser || !activeAccountKey) {
       setProfile({ ...DEFAULT_PROFILE });
+      setProfileLoadedKey('');
+      setAvatarResetActive(false);
       return;
     }
     setProfile(loadProfileForAccount(activeAccountKey, activeFallbackName));
+    setProfileLoadedKey(activeAccountKey);
+    setAvatarResetActive(false);
   }, [activeAccountKey, activeFallbackName, hasEffectiveUser]);
 
   const currentUsername = normalizeAccessUsername(effectiveUser?.email || '');
@@ -340,13 +347,26 @@ export default function App() {
     effectiveUser?.email || effectiveUser?.uid || currentUsername || 'mexi_user',
     isOwner
   );
-  const currentAvatarUrl = profile.avatarDataUrl || effectiveUser?.photoURL || '';
+  const myCloudUser = effectiveUser
+    ? communityUsers.find(
+        (u) =>
+          u.uid === effectiveUser.uid ||
+          (Boolean(currentUsername) && normalizeAccessUsername(u.username) === currentUsername)
+      )
+    : undefined;
+  const myCloudAvatarUrl = myCloudUser?.avatarUrl || '';
+  const currentAvatarUrl =
+    profile.avatarDataUrl ||
+    (!avatarResetActive ? myCloudAvatarUrl : '') ||
+    effectiveUser?.photoURL ||
+    '';
 
   useEffect(() => {
     if (!authReady) return;
     if (!currentUser) {
       if (optimisticGoogleUser) return;
       setCommunityUsers([]);
+      setCommunityUsersLoaded(false);
       setCommunityPosts([]);
       setCommunityFollows([]);
       setCommunityLikes([]);
@@ -356,7 +376,10 @@ export default function App() {
     }
 
     const unsubCommunity = subscribeToCommunityFeed((patch) => {
-      if (patch.users) setCommunityUsers(patch.users);
+      if (patch.users) {
+        setCommunityUsers(patch.users);
+        setCommunityUsersLoaded(true);
+      }
       if (patch.posts) setCommunityPosts(patch.posts);
       if (patch.follows) setCommunityFollows(patch.follows);
       if (patch.likes) setCommunityLikes(patch.likes);
@@ -384,6 +407,8 @@ export default function App() {
 
   useEffect(() => {
     if (!authReady || !currentUser) return;
+    if (profileLoadedKey !== activeAccountKey) return;
+    if (!profile.avatarDataUrl && !communityUsersLoaded && !avatarResetActive) return;
     let cancelled = false;
     prepareAvatarForCloud(currentAvatarUrl).then((cloudAvatarUrl) => {
       if (cancelled) return;
@@ -393,13 +418,27 @@ export default function App() {
         displayName: currentDisplayName,
         avatarColor: currentAvatarColor,
         avatarUrl: cloudAvatarUrl || undefined,
+        clearAvatar: avatarResetActive && !cloudAvatarUrl,
         bio: profile.bio || '',
       }).catch(() => undefined);
     });
     return () => {
       cancelled = true;
     };
-  }, [authReady, currentUser, currentUsername, currentDisplayName, currentAvatarColor, currentAvatarUrl, profile.bio]);
+  }, [
+    authReady,
+    currentUser,
+    profileLoadedKey,
+    activeAccountKey,
+    communityUsersLoaded,
+    avatarResetActive,
+    profile.avatarDataUrl,
+    currentUsername,
+    currentDisplayName,
+    currentAvatarColor,
+    currentAvatarUrl,
+    profile.bio,
+  ]);
 
   useEffect(() => {
     if (!currentUser) {
@@ -869,6 +908,11 @@ export default function App() {
   };
 
   const handleUpdateProfile = (next: UserProfile) => {
+    if (next.avatarDataUrl) {
+      setAvatarResetActive(false);
+    } else if (profile.avatarDataUrl && !next.avatarDataUrl) {
+      setAvatarResetActive(true);
+    }
     setProfile(next);
     if (activeAccountKey) {
       saveProfileForAccount(activeAccountKey, next);
@@ -1142,6 +1186,7 @@ export default function App() {
                 <ProfileView
                   profile={profile}
                   avatarColor={currentAvatarColor}
+                  currentAvatarUrl={currentAvatarUrl}
                   supportWhatsappNumber={hubVisibility.supportWhatsappNumber || ''}
                   availableApkUpdate={
                     isApkUpdateAvailable(hubVisibility, ackApkVersion)

@@ -49,8 +49,9 @@ function normalizeHex(color: string, fallback = '#1E6F2B'): string {
 }
 
 const MAX_AVATAR_URL_LEN = 150_000;
-let userAvatarFieldSupported: boolean | null = null;
-let postAvatarFieldSupported: boolean | null = null;
+const AVATAR_RETRY_COOLDOWN_MS = 30_000;
+let userAvatarRetryAfter = 0;
+let postAvatarRetryAfter = 0;
 
 function sanitizeAvatarUrl(raw: unknown): string {
   if (typeof raw !== 'string') return '';
@@ -125,6 +126,7 @@ export async function upsertCommunityUserProfile(input: {
   displayName: string;
   avatarColor: string;
   avatarUrl?: string;
+  clearAvatar?: boolean;
   bio: string;
 }): Promise<void> {
   const uid = sanitizeDocSegment(input.uid);
@@ -144,21 +146,25 @@ export async function upsertCommunityUserProfile(input: {
     updatedAt: serverTimestamp(),
   };
 
-  if (avatarUrl && userAvatarFieldSupported !== false) {
+  if (avatarUrl && Date.now() >= userAvatarRetryAfter) {
     try {
       await setDoc(userRef, {
         ...basePayload,
         avatarUrl,
       });
-      userAvatarFieldSupported = true;
+      userAvatarRetryAfter = 0;
       return;
     } catch (err) {
       if (!isPermissionDeniedError(err)) throw err;
-      userAvatarFieldSupported = false;
+      userAvatarRetryAfter = Date.now() + AVATAR_RETRY_COOLDOWN_MS;
     }
   }
 
-  await setDoc(userRef, basePayload);
+  if (input.clearAvatar) {
+    await setDoc(userRef, basePayload);
+  } else {
+    await setDoc(userRef, basePayload, { merge: true });
+  }
 }
 
 export function subscribeToCommunityFeed(
@@ -352,17 +358,17 @@ export async function publishCommunityPostInCloud(input: {
   };
 
   let wroteWithAvatar = false;
-  if (authorAvatarUrl && postAvatarFieldSupported !== false) {
+  if (authorAvatarUrl && Date.now() >= postAvatarRetryAfter) {
     try {
       await setDoc(postRef, {
         ...basePayload,
         authorAvatarUrl,
       });
-      postAvatarFieldSupported = true;
+      postAvatarRetryAfter = 0;
       wroteWithAvatar = true;
     } catch (err) {
       if (!isPermissionDeniedError(err)) throw err;
-      postAvatarFieldSupported = false;
+      postAvatarRetryAfter = Date.now() + AVATAR_RETRY_COOLDOWN_MS;
     }
   }
 

@@ -53,6 +53,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
 import kotlin.math.abs
@@ -126,6 +127,9 @@ private class SwipeBackFrameLayout(
 class ExternalWebViewActivity : ComponentActivity() {
 
     private var webView: WebView? = null
+    private var rootLayoutRef: View? = null
+    private var verticalHostRef: View? = null
+    private var webContainerRef: View? = null
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var pageLoadFailed = false
@@ -256,12 +260,115 @@ class ExternalWebViewActivity : ComponentActivity() {
         )
     }
 
+    private fun syncSystemBarsToPage(view: WebView?) {
+        if (view == null || isFinishing || isDestroyed) return
+        val js = """
+            (function() {
+              try {
+                function parseRgb(str) {
+                  if (!str) return null;
+                  var m = str.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+                  if (!m) return null;
+                  var a = m[4] !== undefined ? parseFloat(m[4]) : 1;
+                  if (isNaN(a) || a < 0.85) return null;
+                  return [parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10)];
+                }
+                function findOpaqueBg(startEl) {
+                  var cur = startEl;
+                  while (cur && cur.nodeType === 1) {
+                    var c = parseRgb(window.getComputedStyle(cur).backgroundColor);
+                    if (c) return c;
+                    cur = cur.parentElement;
+                  }
+                  return null;
+                }
+                var w = Math.max(1, window.innerWidth || 0);
+                var xs = [Math.round(w * 0.5), Math.round(w * 0.15), Math.round(w * 0.85)];
+                var rgb = null;
+                for (var i = 0; i < xs.length; i++) {
+                  var el = document.elementFromPoint(xs[i], 4);
+                  if (el) {
+                    rgb = findOpaqueBg(el);
+                    if (rgb) break;
+                  }
+                }
+                if (!rgb && document.body) rgb = findOpaqueBg(document.body);
+                if (!rgb && document.documentElement) rgb = findOpaqueBg(document.documentElement);
+                if (!rgb) {
+                  var meta = document.querySelector('meta[name="theme-color"]');
+                  var mc = meta && meta.getAttribute('content');
+                  if (mc && /^#[0-9a-f]{6}$/i.test(mc.trim())) {
+                    return mc.trim().toUpperCase();
+                  }
+                  return '';
+                }
+                function toHex(n) {
+                  var h = Math.max(0, Math.min(255, n)).toString(16);
+                  return h.length === 1 ? '0' + h : h;
+                }
+                return ('#' + toHex(rgb[0]) + toHex(rgb[1]) + toHex(rgb[2])).toUpperCase();
+              } catch (e) {
+                return '';
+              }
+            })();
+        """.trimIndent()
+        view.evaluateJavascript(js) { rawResult ->
+            if (isFinishing || isDestroyed) return@evaluateJavascript
+            val hex = rawResult?.trim()?.trim('"').orEmpty()
+            if (!Regex("^#[0-9A-Fa-f]{6}$").matches(hex)) return@evaluateJavascript
+            val parsedColor = runCatching { Color.parseColor(hex) }.getOrNull() ?: return@evaluateJavascript
+            val lum = (0.299 * Color.red(parsedColor) +
+                0.587 * Color.green(parsedColor) +
+                0.114 * Color.blue(parsedColor))
+            val useLightBars = lum > 165.0
+            window.decorView.setBackgroundColor(parsedColor)
+            rootLayoutRef?.setBackgroundColor(parsedColor)
+            verticalHostRef?.setBackgroundColor(parsedColor)
+            webContainerRef?.setBackgroundColor(parsedColor)
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.isAppearanceLightStatusBars = useLightBars
+            controller.isAppearanceLightNavigationBars = useLightBars
+        }
+    }
+
     private fun hideOmarThingSections(view: WebView?) {
         if (view == null) return
         val js = """
             (function() {
               try {
                 var STYLE_ID = 'mexi-omar-hide-style';
+
+                function isOmarThingPage() {
+                  try {
+                    var host = (window.location.hostname || '').toLowerCase();
+                    var href = (window.location.href || '').toLowerCase();
+                    if (host.indexOf('omar-thing') !== -1 || href.indexOf('omar-thing') !== -1) {
+                      window.__mexiIsOmarThing = true;
+                      return true;
+                    }
+                    var title = (document.title || '').toLowerCase();
+                    if (title.indexOf('omar-thing') !== -1) {
+                      window.__mexiIsOmarThing = true;
+                      return true;
+                    }
+                    var bodyText = (document.body ? (document.body.innerText || '') : '').slice(0, 1200).toLowerCase();
+                    if (bodyText.indexOf('omar-thing') !== -1) {
+                      window.__mexiIsOmarThing = true;
+                      return true;
+                    }
+                  } catch (e) {}
+                  window.__mexiIsOmarThing = false;
+                  return false;
+                }
+
+                if (!isOmarThingPage()) {
+                  var staleStyle = document.getElementById(STYLE_ID);
+                  if (staleStyle && staleStyle.parentNode) {
+                    staleStyle.parentNode.removeChild(staleStyle);
+                  }
+                  return;
+                }
+
                 if (!document.getElementById(STYLE_ID)) {
                   var st = document.createElement('style');
                   st.id = STYLE_ID;
@@ -312,31 +419,6 @@ class ExternalWebViewActivity : ComponentActivity() {
                     '[data-mexi-accent-dot="1"] { background: #10B981 !important; background-color: #10B981 !important; box-shadow: 0 0 8px rgba(16, 185, 129, 0.65) !important; }';
                   (document.head || document.documentElement).appendChild(st);
                 }
-
-                function isOmarThingPage() {
-                  if (window.__mexiIsOmarThing) return true;
-                  try {
-                    var host = (window.location.hostname || '').toLowerCase();
-                    var href = (window.location.href || '').toLowerCase();
-                    if (host.indexOf('omar-thing') !== -1 || href.indexOf('omar-thing') !== -1) {
-                      window.__mexiIsOmarThing = true;
-                      return true;
-                    }
-                    var title = (document.title || '').toLowerCase();
-                    if (title.indexOf('omar-thing') !== -1) {
-                      window.__mexiIsOmarThing = true;
-                      return true;
-                    }
-                    var bodyText = (document.body ? (document.body.innerText || '') : '').slice(0, 1200).toLowerCase();
-                    if (bodyText.indexOf('omar-thing') !== -1) {
-                      window.__mexiIsOmarThing = true;
-                      return true;
-                    }
-                  } catch (e) {}
-                  return false;
-                }
-
-                if (!isOmarThingPage()) return;
 
                 var skipTags = { BODY: 1, HTML: 1, MAIN: 1, HEADER: 1, SCRIPT: 1, STYLE: 1, LINK: 1, META: 1, NOSCRIPT: 1, HEAD: 1 };
                 var tabKeywords = [
@@ -1669,12 +1751,15 @@ class ExternalWebViewActivity : ComponentActivity() {
                     super.onPageCommitVisible(view, url)
                     injectPaidStatusAndLogoutHook(view)
                     hideOmarThingSections(view)
+                    syncSystemBarsToPage(view)
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     progressBar.visibility = View.GONE
                     injectPaidStatusAndLogoutHook(view)
                     hideOmarThingSections(view)
+                    syncSystemBarsToPage(view)
+                    mainHandler.postDelayed({ syncSystemBarsToPage(view) }, 600L)
                 }
 
                 override fun onReceivedError(
@@ -1761,6 +1846,9 @@ class ExternalWebViewActivity : ComponentActivity() {
             }
         }
 
+        rootLayoutRef = rootLayout
+        verticalHostRef = verticalHost
+        webContainerRef = webContainer
         webView = web
         webContainer.addView(web)
         webContainer.addView(progressBar)
@@ -1848,6 +1936,7 @@ class ExternalWebViewActivity : ComponentActivity() {
         scheduleExpiryCheck()
         injectPaidStatusAndLogoutHook(webView)
         hideOmarThingSections(webView)
+        syncSystemBarsToPage(webView)
     }
 
     override fun onDestroy() {
@@ -1889,6 +1978,9 @@ class ExternalWebViewActivity : ComponentActivity() {
             web.destroy()
         }
         webView = null
+        rootLayoutRef = null
+        verticalHostRef = null
+        webContainerRef = null
         super.onDestroy()
     }
 

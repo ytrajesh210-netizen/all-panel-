@@ -37,7 +37,10 @@ import {
   UserAccessGrant,
   UserProfile,
 } from '../types';
-import { compressImageFileToDataUrl } from '../services/communityFirestore';
+import {
+  compressImageFileToDataUrl,
+  prepareAvatarForCloud,
+} from '../services/communityFirestore';
 import {
   buildWhatsappUrl,
   formatRemainingAccessLabel,
@@ -50,6 +53,7 @@ import {
 interface ProfileViewProps {
   profile: UserProfile;
   avatarColor?: string;
+  currentAvatarUrl?: string;
   supportWhatsappNumber?: string;
   availableApkUpdate?: { version: string; url: string; notes?: string } | null;
   onOpenApkUpdate?: () => void;
@@ -101,6 +105,7 @@ const THEME_MODES: Array<{ value: ThemeMode; label: string }> = [
 export const ProfileView: React.FC<ProfileViewProps> = ({
   profile,
   avatarColor,
+  currentAvatarUrl = '',
   supportWhatsappNumber = '',
   availableApkUpdate = null,
   onOpenApkUpdate,
@@ -171,7 +176,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const initialLetter = displayName.charAt(0).toUpperCase() || 'M';
   const resolvedAvatarColor =
     avatarColor || getUserAvatarColor(rawEmail || currentUser.uid || cleanUsername, isOwner);
-  const effectiveAvatarUrl = (profile.avatarDataUrl || currentUser.photoURL || '').trim();
+  const effectiveAvatarUrl = (
+    profile.avatarDataUrl ||
+    currentAvatarUrl ||
+    currentUser.photoURL ||
+    ''
+  ).trim();
 
   useEffect(() => {
     setAvatarImgError(false);
@@ -183,10 +193,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     if (!file) return;
     setPhotoUpdating(true);
     try {
-      const dataUrl = await compressImageFileToDataUrl(file);
+      const rawDataUrl = await compressImageFileToDataUrl(file);
+      const compactAvatarUrl = (await prepareAvatarForCloud(rawDataUrl)) || rawDataUrl;
       onUpdateProfile({
         ...profile,
-        avatarDataUrl: dataUrl,
+        avatarDataUrl: compactAvatarUrl,
       });
     } catch {
       // Ignore oversized or invalid photo selection
