@@ -1,6 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Download, Loader2, ShieldCheck, X } from 'lucide-react';
-import { sanitizeApkDownloadUrl } from '../utils/storage';
+import {
+  compareVersionStrings,
+  getInstalledNativeAppVersion,
+  sanitizeApkDownloadUrl,
+} from '../utils/storage';
 
 interface AppUpdateModalProps {
   version: string;
@@ -71,9 +75,24 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
 
   if (!safeUrl) return null;
 
-  const displayVersion = /^v/i.test(version.trim()) ? version.trim() : `v${version.trim()}`;
+  const formatVer = (v: string) => {
+    const trimmed = v.trim();
+    if (!trimmed) return '';
+    return /^v/i.test(trimmed) || !/^\d/.test(trimmed) ? trimmed : `v${trimmed}`;
+  };
+
+  const installed = getInstalledNativeAppVersion();
+  const installedVersionLabel = installed?.versionName ? formatVer(installed.versionName) : '';
+  const displayVersion = formatVer(version);
+  const isNumericTarget = /^v?\d+(?:\.\d+)*$/i.test(version.trim());
+  const isAlreadyLatest = Boolean(
+    installed?.versionName &&
+      isNumericTarget &&
+      compareVersionStrings(version, installed.versionName) <= 0
+  );
   const isBusy = uiState === 'starting' || uiState === 'downloading' || uiState === 'verifying';
   const isReadyOrInstalling = uiState === 'installing' || uiState === 'ready';
+  const showUpToDate = isAlreadyLatest && !isBusy && !isReadyOrInstalling && uiState === 'idle';
 
   const handlePrimaryAction = () => {
     if (hasDirectUpdater) {
@@ -123,27 +142,33 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-11 h-11 rounded-2xl bg-violet-600/15 text-violet-500 dark:text-violet-400 flex items-center justify-center shrink-0">
-              {isReadyOrInstalling ? (
+              {isReadyOrInstalling || showUpToDate ? (
                 <CheckCircle2 className="w-5 h-5 text-emerald-500 dark:text-emerald-400" />
               ) : (
                 <Download className="w-5 h-5" />
               )}
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="text-base font-bold text-slate-900 dark:text-white leading-tight">
-                  Update Available
+                  {showUpToDate ? 'Up to Date' : 'Update Available'}
                 </h3>
-                <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 text-[10.5px] font-bold">
-                  {displayVersion}
+                <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 text-[10.5px] font-bold whitespace-nowrap">
+                  {showUpToDate
+                    ? installedVersionLabel
+                    : installedVersionLabel && isNumericTarget
+                      ? `${installedVersionLabel} → ${displayVersion}`
+                      : displayVersion}
                 </span>
               </div>
               <p className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-0.5">
-                {isBusy
-                  ? 'Downloading update inside Mexi...'
-                  : isReadyOrInstalling
-                    ? 'Update downloaded — ready to install'
-                    : 'New Mexi APK is ready to install'}
+                {showUpToDate
+                  ? `You're using the latest version (${installedVersionLabel})`
+                  : isBusy
+                    ? 'Downloading update inside Mexi...'
+                    : isReadyOrInstalling
+                      ? 'Update downloaded — ready to install'
+                      : 'New Mexi APK is ready to install'}
               </p>
             </div>
           </div>
@@ -157,13 +182,20 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
           </button>
         </div>
 
-        {notes && notes.trim().length > 0 && (
+        {!showUpToDate && notes && notes.trim().length > 0 && (
           <div className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-slate-200 dark:border-[#232A38] px-3.5 py-3 text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
             {notes.trim()}
           </div>
         )}
 
-        {hasDirectUpdater && isBusy ? (
+        {showUpToDate ? (
+          <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/30 p-3.5 flex items-center gap-2.5 text-xs text-emerald-700 dark:text-emerald-300">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span className="font-medium">
+              You're using the latest version of Mexi ({installedVersionLabel}).
+            </span>
+          </div>
+        ) : hasDirectUpdater && isBusy ? (
           <div className="rounded-2xl bg-slate-50 dark:bg-[#0A0C10] border border-violet-500/35 p-3.5 space-y-2.5">
             <div className="flex items-center justify-between text-xs font-semibold">
               <span className="text-slate-900 dark:text-white inline-flex items-center gap-2">
@@ -237,34 +269,45 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
           </div>
         )}
 
-        <button
-          type="button"
-          disabled={isBusy}
-          onClick={handlePrimaryAction}
-          className="w-full min-h-[46px] rounded-2xl bg-violet-600 hover:bg-violet-500 disabled:opacity-75 active:scale-[0.99] text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg shadow-violet-600/25"
-        >
-          {isBusy ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              {uiState === 'verifying' ? 'Opening Installer...' : `Downloading ${progress}%`}
-            </>
-          ) : isReadyOrInstalling || uiState === 'permission_needed' ? (
-            <>
-              <Download className="w-4 h-4" />
-              Install Update
-            </>
-          ) : uiState === 'error' ? (
-            <>
-              <Download className="w-4 h-4" />
-              Try Again
-            </>
-          ) : (
-            <>
-              <Download className="w-4 h-4" />
-              {!hasDirectUpdater && fallbackStarted ? 'Download Again' : 'Update App'}
-            </>
-          )}
-        </button>
+        {showUpToDate ? (
+          <button
+            type="button"
+            onClick={handleClose}
+            className="w-full min-h-[46px] rounded-2xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer"
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            Done
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={handlePrimaryAction}
+            className="w-full min-h-[46px] rounded-2xl bg-violet-600 hover:bg-violet-500 disabled:opacity-75 active:scale-[0.99] text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg shadow-violet-600/25"
+          >
+            {isBusy ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                {uiState === 'verifying' ? 'Opening Installer...' : `Downloading ${progress}%`}
+              </>
+            ) : isReadyOrInstalling || uiState === 'permission_needed' ? (
+              <>
+                <Download className="w-4 h-4" />
+                Install Update
+              </>
+            ) : uiState === 'error' ? (
+              <>
+                <Download className="w-4 h-4" />
+                Try Again
+              </>
+            ) : (
+              <>
+                <Download className="w-4 h-4" />
+                {!hasDirectUpdater && fallbackStarted ? 'Download Again' : 'Update App'}
+              </>
+            )}
+          </button>
+        )}
       </div>
     </div>
   );
