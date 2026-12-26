@@ -566,16 +566,19 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
         latestApkNotes: cleanNotes,
       });
       const installed = getInstalledNativeAppVersion();
+      const labelVer = /^\d/.test(cleanVersion) ? `v${cleanVersion}` : cleanVersion;
+      const isNumericVer = /^v?\d+(?:\.\d+)*$/i.test(cleanVersion);
       const isNotNewer =
+        isNumericVer &&
         installed &&
         installed.versionName &&
         compareVersionStrings(cleanVersion, installed.versionName) <= 0;
       if (isNotNewer) {
         setStatusMessage(
-          `Published v${cleanVersion}. Note: this device is on v${installed.versionName}, so the violet update dot only highlights for versions higher than v${installed.versionName}.`
+          `Published ${labelVer}. Note: this device is on v${installed.versionName}, so the violet update dot only highlights for versions higher than v${installed.versionName}.`
         );
       } else {
-        setStatusMessage(`Published APK update (${cleanVersion}) live for all users.`);
+        setStatusMessage(`Published APK update (${labelVer}) live for all users.`);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -655,16 +658,23 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       setApkUrlInput(resolvedUrl || GITHUB_LATEST_APK_URL);
       setApkNotesInput(cleanNotes);
 
-      const labelVer = cleanVersion ? `v${cleanVersion}` : 'latest release';
+      const labelVer = cleanVersion
+        ? /^\d/.test(cleanVersion)
+          ? `v${cleanVersion}`
+          : cleanVersion
+        : 'latest release';
+      const isNumericVer = /^v?\d+(?:\.\d+)*$/i.test(cleanVersion);
       const installed = getInstalledNativeAppVersion();
       const isNotNewer =
-        cleanVersion &&
+        isNumericVer &&
         installed &&
         installed.versionName &&
         compareVersionStrings(cleanVersion, installed.versionName) <= 0;
-      const versionNote = isNotNewer
-        ? ` Also, ${labelVer} is not higher than this device's v${installed.versionName} — use a higher tag (e.g. next version).`
-        : '';
+      const versionNote = !isNumericVer && cleanVersion
+        ? ` Also, use a numeric tag like v1.1.10 instead of "${cleanVersion}" so phones can compare versions automatically.`
+        : isNotNewer
+          ? ` Also, ${labelVer} is not higher than this device's v${installed.versionName} — use a higher tag (e.g. next version).`
+          : '';
 
       if (!apkAsset) {
         if (zipAsset?.name) {
@@ -682,6 +692,13 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       if (isNotNewer) {
         setErrorMessage(
           `Auto-filled ${labelVer} (${apkAsset.name}), but this device already has v${installed.versionName}.${versionNote}`
+        );
+        return;
+      }
+
+      if (!isNumericVer && cleanVersion) {
+        setErrorMessage(
+          `Auto-filled ${labelVer} (${apkAsset.name}), but "${cleanVersion}" is not a numeric version.${versionNote}`
         );
         return;
       }
