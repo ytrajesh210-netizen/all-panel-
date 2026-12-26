@@ -1219,15 +1219,17 @@ export default function App() {
                   avatarColor={currentAvatarColor}
                   currentAvatarUrl={currentAvatarUrl}
                   supportWhatsappNumber={hubVisibility.supportWhatsappNumber || ''}
-                  availableApkUpdate={
-                    isApkUpdateAvailable(hubVisibility, ackApkVersion)
-                      ? {
-                          version: (hubVisibility.latestApkVersion || '').trim(),
-                          url: sanitizeApkDownloadUrl(hubVisibility.latestApkUrl),
-                          notes: (hubVisibility.latestApkNotes || '').trim(),
-                        }
-                      : null
-                  }
+                  availableApkUpdate={(() => {
+                    const latestVer = (hubVisibility.latestApkVersion || '').trim();
+                    const latestUrl = sanitizeApkDownloadUrl(hubVisibility.latestApkUrl);
+                    if (!latestVer || !latestUrl) return null;
+                    return {
+                      version: latestVer,
+                      url: latestUrl,
+                      notes: (hubVisibility.latestApkNotes || '').trim(),
+                    };
+                  })()}
+                  hasNewerApkUpdate={isApkUpdateAvailable(hubVisibility, ackApkVersion)}
                   onOpenApkUpdate={() => setForceApkModalOpen(true)}
                   currentUser={activeUser}
                   isOwner={isOwner}

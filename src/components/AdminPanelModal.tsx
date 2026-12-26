@@ -43,9 +43,11 @@ import {
   updateUserAccessPinInCloud,
 } from '../services/hubAppsFirestore';
 import {
+  compareVersionStrings,
   extractDomainLabel,
   formatRemainingAccessLabel,
   generateRandomSixDigitPin,
+  getInstalledNativeAppVersion,
   getOwnerUserPinHintKey,
   hashPaidPasscode,
   isAppPinRevoked,
@@ -563,7 +565,18 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
         latestApkUrl: cleanUrl,
         latestApkNotes: cleanNotes,
       });
-      setStatusMessage(`Published APK update (${cleanVersion}) live for all users.`);
+      const installed = getInstalledNativeAppVersion();
+      const isNotNewer =
+        installed &&
+        installed.versionName &&
+        compareVersionStrings(cleanVersion, installed.versionName) <= 0;
+      if (isNotNewer) {
+        setStatusMessage(
+          `Published v${cleanVersion}. Note: this device is on v${installed.versionName}, so the violet update dot only highlights for versions higher than v${installed.versionName}.`
+        );
+      } else {
+        setStatusMessage(`Published APK update (${cleanVersion}) live for all users.`);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.toLowerCase().includes('permission')) {
@@ -626,8 +639,10 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
             typeof a?.browser_download_url === 'string' &&
             /\.apk(?:[?#]|$)/i.test(a.browser_download_url)
         );
-      const resolvedUrl =
-        sanitizeApkDownloadUrl(apkAsset?.browser_download_url || '') || GITHUB_LATEST_APK_URL;
+      const zipAsset = assets.find((a) => typeof a?.name === 'string' && /\.zip$/i.test(a.name));
+      const resolvedUrl = apkAsset
+        ? sanitizeApkDownloadUrl(apkAsset.browser_download_url || '') || GITHUB_LATEST_APK_URL
+        : '';
       const rawBody = String(release.body || '')
         .replace(/[#*_`>]+/g, ' ')
         .replace(/\s+/g, ' ')
@@ -637,12 +652,41 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       if (cleanVersion) {
         setApkVersionInput(cleanVersion);
       }
-      setApkUrlInput(resolvedUrl);
+      setApkUrlInput(resolvedUrl || GITHUB_LATEST_APK_URL);
       setApkNotesInput(cleanNotes);
 
       const labelVer = cleanVersion ? `v${cleanVersion}` : 'latest release';
-      const assetLabel = apkAsset?.name ? ` (${apkAsset.name})` : '';
-      setStatusMessage(`Auto-filled GitHub Release ${labelVer}${assetLabel}. Tap Publish Update to push it live.`);
+      const installed = getInstalledNativeAppVersion();
+      const isNotNewer =
+        cleanVersion &&
+        installed &&
+        installed.versionName &&
+        compareVersionStrings(cleanVersion, installed.versionName) <= 0;
+      const versionNote = isNotNewer
+        ? ` Also, ${labelVer} is not higher than this device's v${installed.versionName} — use a higher tag (e.g. next version).`
+        : '';
+
+      if (!apkAsset) {
+        if (zipAsset?.name) {
+          setErrorMessage(
+            `Release ${labelVer} has "${zipAsset.name}" instead of an .apk file. Unzip it and upload app-debug.apk on GitHub Releases so the download link doesn't 404.${versionNote}`
+          );
+        } else {
+          setErrorMessage(
+            `Release ${labelVer} has no .apk file attached yet. Upload app-debug.apk on GitHub Releases so the download link works.${versionNote}`
+          );
+        }
+        return;
+      }
+
+      if (isNotNewer) {
+        setErrorMessage(
+          `Auto-filled ${labelVer} (${apkAsset.name}), but this device already has v${installed.versionName}.${versionNote}`
+        );
+        return;
+      }
+
+      setStatusMessage(`Auto-filled GitHub Release ${labelVer} (${apkAsset.name}). Tap Publish Update to push it live.`);
     } catch {
       setApkUrlInput(GITHUB_LATEST_APK_URL);
       setErrorMessage('Could not fetch GitHub Release right now. Check internet connection and try again.');

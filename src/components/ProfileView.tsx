@@ -56,6 +56,7 @@ interface ProfileViewProps {
   currentAvatarUrl?: string;
   supportWhatsappNumber?: string;
   availableApkUpdate?: { version: string; url: string; notes?: string } | null;
+  hasNewerApkUpdate?: boolean;
   onOpenApkUpdate?: () => void;
   currentUser: User;
   isOwner: boolean;
@@ -108,6 +109,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   currentAvatarUrl = '',
   supportWhatsappNumber = '',
   availableApkUpdate = null,
+  hasNewerApkUpdate = true,
   onOpenApkUpdate,
   currentUser,
   isOwner,
@@ -590,13 +592,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             onClick={onOpenApkUpdate}
             aria-label="Update App"
             title={`Update App (${/^v/i.test(availableApkUpdate.version) ? availableApkUpdate.version : `v${availableApkUpdate.version}`})`}
-            className="absolute left-0 w-11 h-11 rounded-xl flex items-center justify-center text-violet-600 dark:text-violet-400 hover:bg-violet-500/15 dark:hover:bg-violet-500/20 transition-colors cursor-pointer"
+            className={`absolute left-0 w-11 h-11 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+              hasNewerApkUpdate
+                ? 'text-violet-600 dark:text-violet-400 hover:bg-violet-500/15 dark:hover:bg-violet-500/20'
+                : 'text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-[#141923] hover:text-slate-900 dark:hover:text-white'
+            }`}
           >
             <Download className="w-4 h-4" />
-            <span
-              aria-hidden="true"
-              className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-violet-500 ring-2 ring-[#F6F7FB] dark:ring-[#0A0C10]"
-            />
+            {hasNewerApkUpdate && (
+              <span
+                aria-hidden="true"
+                className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-violet-500 ring-2 ring-[#F6F7FB] dark:ring-[#0A0C10]"
+              />
+            )}
           </button>
         )}
         <h2 className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
