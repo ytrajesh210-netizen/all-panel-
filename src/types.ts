@@ -163,6 +163,9 @@ declare global {
       startGoogleSignIn?: (webClientId: string) => void;
       prepareGoogleSignIn?: (webClientId: string) => void;
       openExternalUrl?: (url: string) => void;
+      startInAppApkUpdate?: (url: string) => void;
+      installDownloadedApk?: () => void;
+      cancelInAppApkUpdate?: () => void;
       getAppVersionName?: () => string;
       getAppVersionCode?: () => number;
       setSystemBars?: (topHex: string, bottomHex?: string) => void;
@@ -171,6 +174,21 @@ declare global {
     __mexiSetImeBottom?: (bottomPx: number) => void;
     __mexiSyncNow?: () => void;
     __mexiLockApp?: (appId: string) => void;
+    __mexiOnApkUpdateState?: (payload: {
+      state:
+        | 'idle'
+        | 'starting'
+        | 'downloading'
+        | 'verifying'
+        | 'permission_needed'
+        | 'installing'
+        | 'ready'
+        | 'error';
+      progress?: number;
+      downloadedBytes?: number;
+      totalBytes?: number;
+      message?: string;
+    }) => void;
   }
 }
 

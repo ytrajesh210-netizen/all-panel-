@@ -4,6 +4,9 @@
         name="camera_captures"
         path="camera_captures/" />
     <cache-path
+        name="apk_updates"
+        path="updates/" />
+    <cache-path
         name="shared_cache"
         path="." />
     <files-path

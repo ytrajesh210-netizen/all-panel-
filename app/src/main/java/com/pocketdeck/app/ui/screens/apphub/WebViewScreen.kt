@@ -289,7 +289,10 @@ private class MexiJsBridge(
     private val onLogoutAllApps: () -> Unit,
     private val onStartGoogleSignIn: (String) -> Unit,
     private val onPrepareGoogleSignIn: (String) -> Unit,
-    private val onSetSystemBars: (String, String) -> Unit
+    private val onSetSystemBars: (String, String) -> Unit,
+    private val onStartInAppApkUpdate: (String) -> Unit,
+    private val onInstallDownloadedApk: () -> Unit,
+    private val onCancelInAppApkUpdate: () -> Unit
 ) {
     private fun runIfTrusted(action: () -> Unit) {
         mainHandler.post {
@@ -354,6 +357,22 @@ private class MexiJsBridge(
     fun openExternalUrl(url: String) {
         if (url.isBlank()) return
         runIfTrusted { onOpenSite("", "External", url, -1L, false) }
+    }
+
+    @JavascriptInterface
+    fun startInAppApkUpdate(url: String) {
+        if (url.isBlank()) return
+        runIfTrusted { onStartInAppApkUpdate(url) }
+    }
+
+    @JavascriptInterface
+    fun installDownloadedApk() {
+        runIfTrusted { onInstallDownloadedApk() }
+    }
+
+    @JavascriptInterface
+    fun cancelInAppApkUpdate() {
+        runIfTrusted { onCancelInAppApkUpdate() }
     }
 
     @JavascriptInterface
@@ -708,6 +727,19 @@ fun WebViewScreen(
                         null
                     )
                     syncBarColorsFromPage(wv)
+                    InAppApkUpdater.onHostResume(composeContext) { event ->
+                        val payload = JSONObject().apply {
+                            put("state", event.state)
+                            put("progress", event.progress)
+                            put("downloadedBytes", event.downloadedBytes)
+                            put("totalBytes", event.totalBytes)
+                            put("message", event.message)
+                        }
+                        wv.evaluateJavascript(
+                            "window.__mexiOnApkUpdateState && window.__mexiOnApkUpdateState($payload);",
+                            null
+                        )
+                    }
                 }
             }
         }
@@ -932,6 +964,39 @@ fun WebViewScreen(
                                     val nextBottom = parseBarColorHex(bottomHex, nextTop)
                                     topBarColorInt = nextTop
                                     bottomBarColorInt = nextBottom
+                                },
+                                onStartInAppApkUpdate = { updateUrl ->
+                                    InAppApkUpdater.startDownloadAndInstall(ctx, updateUrl) { event ->
+                                        val payload = JSONObject().apply {
+                                            put("state", event.state)
+                                            put("progress", event.progress)
+                                            put("downloadedBytes", event.downloadedBytes)
+                                            put("totalBytes", event.totalBytes)
+                                            put("message", event.message)
+                                        }
+                                        currentWebView.evaluateJavascript(
+                                            "window.__mexiOnApkUpdateState && window.__mexiOnApkUpdateState($payload);",
+                                            null
+                                        )
+                                    }
+                                },
+                                onInstallDownloadedApk = {
+                                    InAppApkUpdater.installReadyApk(ctx) { event ->
+                                        val payload = JSONObject().apply {
+                                            put("state", event.state)
+                                            put("progress", event.progress)
+                                            put("downloadedBytes", event.downloadedBytes)
+                                            put("totalBytes", event.totalBytes)
+                                            put("message", event.message)
+                                        }
+                                        currentWebView.evaluateJavascript(
+                                            "window.__mexiOnApkUpdateState && window.__mexiOnApkUpdateState($payload);",
+                                            null
+                                        )
+                                    }
+                                },
+                                onCancelInAppApkUpdate = {
+                                    InAppApkUpdater.cancelDownload()
                                 }
                             ),
                             "MexiNative"
