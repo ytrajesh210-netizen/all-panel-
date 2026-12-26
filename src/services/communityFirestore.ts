@@ -53,15 +53,13 @@ const AVATAR_RETRY_COOLDOWN_MS = 30_000;
 let userAvatarRetryAfter = 0;
 let postAvatarRetryAfter = 0;
 
+const SAFE_RASTER_DATA_URL_RE = /^data:image\/(jpeg|jpg|png|webp|gif|avif);base64,/i;
+
 function sanitizeAvatarUrl(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   const clean = raw.trim();
   if (!clean || clean.length > MAX_AVATAR_URL_LEN) return '';
-  if (
-    clean.startsWith('https://') ||
-    clean.startsWith('http://') ||
-    clean.startsWith('data:image/')
-  ) {
+  if (clean.startsWith('https://') || SAFE_RASTER_DATA_URL_RE.test(clean)) {
     return clean;
   }
   return '';
@@ -70,10 +68,10 @@ function sanitizeAvatarUrl(raw: unknown): string {
 export function prepareAvatarForCloud(raw?: string): Promise<string> {
   const clean = (raw || '').trim();
   if (!clean) return Promise.resolve('');
-  if (clean.startsWith('https://') || clean.startsWith('http://')) {
+  if (clean.startsWith('https://')) {
     return Promise.resolve(sanitizeAvatarUrl(clean));
   }
-  if (!clean.startsWith('data:image/')) {
+  if (!SAFE_RASTER_DATA_URL_RE.test(clean)) {
     return Promise.resolve('');
   }
   if (clean.length <= 36_000) {

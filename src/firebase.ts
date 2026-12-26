@@ -134,7 +134,7 @@ function requestNativeGoogleIdToken(webClientId: string): Promise<string> {
 
 export function isOwnerUser(user: User | null | undefined): boolean {
   if (!user || !user.email) return false;
-  return user.email.trim().toLowerCase() === OWNER_EMAIL && user.emailVerified !== false;
+  return user.email.trim().toLowerCase() === OWNER_EMAIL && user.emailVerified === true;
 }
 
 export async function signInWithEmail(email: string, password: string): Promise<User> {

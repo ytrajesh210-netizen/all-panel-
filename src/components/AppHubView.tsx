@@ -49,16 +49,42 @@ import { AdminPanelModal } from './AdminPanelModal';
 const OWNER_FIRESTORE_RULES = `rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /{document=**} { allow read, write: if false; }
-    function isSignedIn() { return request.auth != null; }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
     function isOwner() {
       return isSignedIn()
         && request.auth.token.email == 'ytrajesh210@gmail.com'
         && request.auth.token.email_verified == true;
     }
+
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_-]+$');
     }
+
+    function isValidPairId(id) {
+      return id is string
+        && id.size() >= 3
+        && id.size() <= 260
+        && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
     function isValidHubApp(data) {
       return data.keys().hasAll(['id', 'name', 'url', 'accentColor', 'tier', 'isStarter', 'updatedAt'])
         && data.keys().hasOnly(['id', 'name', 'url', 'accentColor', 'tier', 'isStarter', 'createdAt', 'updatedAt'])
@@ -69,30 +95,202 @@ service cloud.firestore {
         && data.tier in ['free', 'paid']
         && data.isStarter is bool;
     }
+
     function isDeviceLockDocId(id) {
       return id is string && id.matches('^hub_lock_[a-zA-Z0-9_-]+$');
     }
+
+    function isDeviceLockUrl(url) {
+      return url is string && url.matches('^https://lock\\\\.mexi\\\\.local/\\\\?.+');
+    }
+
+    function isSafeImageUrl(url, maxLen) {
+      return url is string
+        && url.size() <= maxLen
+        && (
+          url == ''
+          || url.matches('^https://.+')
+          || url.matches('^data:image/(jpeg|jpg|png|webp|gif|avif);base64,.+')
+        );
+    }
+
+    function isValidCommunityUser(data) {
+      return data.keys().hasAll(['uid', 'username', 'displayName', 'avatarColor', 'bio', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'username', 'displayName', 'avatarColor', 'avatarUrl', 'bio', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 64
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.avatarColor is string && data.avatarColor.size() == 7 && data.avatarColor.matches('^#[0-9a-fA-F]{6}$')
+        && (!('avatarUrl' in data) || isSafeImageUrl(data.avatarUrl, 150000))
+        && data.bio is string && data.bio.size() <= 240;
+    }
+
+    function isValidCommunityPost(data) {
+      return data.keys().hasAll([
+          'id', 'authorUid', 'authorUsername', 'authorName', 'authorAvatarColor',
+          'text', 'imageDataUrl', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'authorUid', 'authorUsername', 'authorName', 'authorAvatarColor',
+          'authorAvatarUrl', 'text', 'imageDataUrl', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.authorUid)
+        && data.authorUsername is string && data.authorUsername.size() >= 1 && data.authorUsername.size() <= 64
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.authorAvatarColor is string && data.authorAvatarColor.size() == 7 && data.authorAvatarColor.matches('^#[0-9a-fA-F]{6}$')
+        && (!('authorAvatarUrl' in data) || isSafeImageUrl(data.authorAvatarUrl, 150000))
+        && data.text is string && data.text.size() <= 500
+        && isSafeImageUrl(data.imageDataUrl, 220000)
+        && (data.text.size() > 0 || data.imageDataUrl.size() > 0);
+    }
+
+    function isValidCommunityFollow(data) {
+      return data.keys().hasAll([
+          'id', 'followerUid', 'followerUsername', 'followerName',
+          'targetUid', 'targetUsername', 'targetName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'followerUid', 'followerUsername', 'followerName',
+          'targetUid', 'targetUsername', 'targetName', 'createdAt'
+        ])
+        && isValidPairId(data.id)
+        && isValidId(data.followerUid)
+        && isValidId(data.targetUid)
+        && data.followerUid != data.targetUid
+        && data.followerUsername is string && data.followerUsername.size() >= 1 && data.followerUsername.size() <= 64
+        && data.followerName is string && data.followerName.size() >= 1 && data.followerName.size() <= 80
+        && data.targetUsername is string && data.targetUsername.size() >= 1 && data.targetUsername.size() <= 64
+        && data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 80;
+    }
+
+    function isValidCommunityReaction(data) {
+      return data.keys().hasAll(['id', 'postId', 'uid', 'createdAt'])
+        && data.keys().hasOnly(['id', 'postId', 'uid', 'createdAt'])
+        && isValidPairId(data.id)
+        && isValidId(data.postId)
+        && isValidId(data.uid);
+    }
+
     match /test/connection {
       allow get: if true;
       allow list, write: if false;
     }
+
     match /hub_apps/{appId} {
       allow get: if isValidId(appId);
       allow list: if true;
+
       allow create: if isValidId(appId)
-        && isValidHubApp(request.resource.data)
-        && request.resource.data.id == appId
-        && request.resource.data.createdAt == request.time
-        && request.resource.data.updatedAt == request.time
-        && (isOwner() || (isSignedIn() && isDeviceLockDocId(appId) && request.resource.data.name == 'SYS_DEVICE_LOCK'));
+        && isValidHubApp(incoming())
+        && incoming().id == appId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isOwner() || (isSignedIn() && isDeviceLockDocId(appId) && incoming().name == 'SYS_DEVICE_LOCK' && isDeviceLockUrl(incoming().url)));
+
       allow update: if isOwner()
         && isValidId(appId)
-        && isValidHubApp(request.resource.data)
-        && request.resource.data.id == appId
-        && request.resource.data.createdAt == resource.data.createdAt
-        && request.resource.data.updatedAt == request.time
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'url', 'accentColor', 'tier', 'isStarter', 'updatedAt']);
+        && isValidHubApp(incoming())
+        && incoming().id == appId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'url', 'accentColor', 'tier', 'isStarter', 'updatedAt']);
+
       allow delete: if isOwner() && isValidId(appId);
+    }
+
+    match /community_users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn();
+
+      allow create, update: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidCommunityUser(incoming())
+        && incoming().uid == userId
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isOwner() && isValidId(userId);
+    }
+
+    match /community_posts/{postId} {
+      allow get: if isSignedIn() && isValidId(postId);
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && isValidId(postId)
+        && isValidCommunityPost(incoming())
+        && incoming().id == postId
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(postId)
+        && existing().authorUid == request.auth.uid
+        && isValidCommunityPost(incoming())
+        && incoming().id == postId
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'updatedAt']);
+
+      allow delete: if isSignedIn()
+        && isValidId(postId)
+        && (existing().authorUid == request.auth.uid || isOwner());
+    }
+
+    match /community_follows/{followId} {
+      allow get: if isSignedIn() && isValidPairId(followId);
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && isValidPairId(followId)
+        && isValidCommunityFollow(incoming())
+        && incoming().id == followId
+        && incoming().followerUid == request.auth.uid
+        && followId == incoming().followerUid + '__' + incoming().targetUid
+        && incoming().createdAt == request.time;
+
+      allow delete: if isSignedIn()
+        && isValidPairId(followId)
+        && (existing().followerUid == request.auth.uid || isOwner());
+    }
+
+    match /community_likes/{likeId} {
+      allow get: if isSignedIn() && isValidPairId(likeId);
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && isValidPairId(likeId)
+        && isValidCommunityReaction(incoming())
+        && incoming().id == likeId
+        && incoming().uid == request.auth.uid
+        && likeId == incoming().postId + '__' + incoming().uid
+        && exists(/databases/$(database)/documents/community_posts/$(incoming().postId))
+        && incoming().createdAt == request.time;
+
+      allow delete: if isSignedIn()
+        && isValidPairId(likeId)
+        && (existing().uid == request.auth.uid || isOwner());
+    }
+
+    match /community_saves/{saveId} {
+      allow get: if isSignedIn() && isValidPairId(saveId);
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && isValidPairId(saveId)
+        && isValidCommunityReaction(incoming())
+        && incoming().id == saveId
+        && incoming().uid == request.auth.uid
+        && saveId == incoming().postId + '__' + incoming().uid
+        && exists(/databases/$(database)/documents/community_posts/$(incoming().postId))
+        && incoming().createdAt == request.time;
+
+      allow delete: if isSignedIn()
+        && isValidPairId(saveId)
+        && (existing().uid == request.auth.uid || isOwner());
     }
   }
 }`;

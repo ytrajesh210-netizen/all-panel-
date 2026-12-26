@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Copy, Download, FileCode2, FolderTree } from 'lucide-react';
+import { auth } from '../firebase';
 import { AndroidFileEntry } from '../types';
 
 export const AndroidProjectExplorer: React.FC = () => {
@@ -8,31 +9,62 @@ export const AndroidProjectExplorer: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/android-files')
-      .then((res) => {
+    (async () => {
+      try {
+        const token = await auth.currentUser?.getIdToken();
+        if (!token) throw new Error('Owner sign-in required to view Android source.');
+        const res = await fetch('/api/android-files', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
         if (!res.ok) throw new Error('Unable to load Android project files');
-        return res.json() as Promise<{ files: AndroidFileEntry[] }>;
-      })
-      .then((data) => {
+        const data = (await res.json()) as { files: AndroidFileEntry[] };
         if (cancelled) return;
         setFiles(data.files);
         if (data.files.length > 0 && !data.files.some((f) => f.path === selectedPath)) {
           setSelectedPath(data.files[0].path);
         }
         setLoading(false);
-      })
-      .catch((err: unknown) => {
+      } catch (err: unknown) {
         if (cancelled) return;
         setError(err instanceof Error ? err.message : 'Failed to load files');
         setLoading(false);
-      });
+      }
+    })();
     return () => {
       cancelled = true;
     };
   }, []);
+
+  const handleDownloadZip = async () => {
+    if (downloading) return;
+    setDownloading(true);
+    setError(null);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) throw new Error('Owner sign-in required to export Android project.');
+      const res = await fetch('/api/download-android-zip', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error('Unable to download Android ZIP.');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'Mexi-Android.zip';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Download failed');
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   const activeFile = files.find((f) => f.path === selectedPath) || null;
 
@@ -56,14 +88,15 @@ export const AndroidProjectExplorer: React.FC = () => {
           </p>
         </div>
 
-        <a
-          href="/api/download-android-zip"
-          download="Mexi-Android.zip"
-          className="min-h-[40px] px-4 py-2 rounded-xl bg-[#1A56DB] hover:bg-[#1648B8] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+        <button
+          type="button"
+          onClick={() => void handleDownloadZip()}
+          disabled={downloading}
+          className="min-h-[40px] px-4 py-2 rounded-xl bg-[#1A56DB] hover:bg-[#1648B8] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />
-          Download ZIP
-        </a>
+          {downloading ? 'Preparing...' : 'Download ZIP'}
+        </button>
       </div>
 
       {loading ? (

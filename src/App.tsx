@@ -1109,13 +1109,31 @@ export default function App() {
             ))}
           </nav>
           {isOwner && (
-            <a
-              href="/api/download-android-zip"
-              download="Mexi-Android.zip"
-              className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+            <button
+              type="button"
+              onClick={() => {
+                void (async () => {
+                  const token = await auth.currentUser?.getIdToken();
+                  if (!token) return;
+                  const res = await fetch('/api/download-android-zip', {
+                    headers: { Authorization: `Bearer ${token}` },
+                  });
+                  if (!res.ok) return;
+                  const blob = await res.blob();
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = 'Mexi-Android.zip';
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                })();
+              }}
+              className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
             >
               Export Android Project
-            </a>
+            </button>
           )}
         </header>
 

@@ -176,10 +176,7 @@ internal object WebViewPlatformSupport {
         webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             if (url.isNullOrBlank()) return@setDownloadListener
             val cleanUrl = url.trim()
-            if (!cleanUrl.startsWith("http://", ignoreCase = true) &&
-                !cleanUrl.startsWith("https://", ignoreCase = true)
-            ) {
-                // Handle non-http download schemes (e.g. external app links) safely
+            if (!cleanUrl.startsWith("https://", ignoreCase = true)) {
                 openExternalUri(context, Uri.parse(cleanUrl))
                 return@setDownloadListener
             }
@@ -212,19 +209,49 @@ internal object WebViewPlatformSupport {
         }
     }
 
+    private val blockedSchemes = setOf(
+        "file",
+        "content",
+        "javascript",
+        "data",
+        "blob",
+        "about",
+        "vbscript",
+        "android-app"
+    )
+
+    private val allowedExternalSchemes = setOf(
+        "https",
+        "tel",
+        "mailto",
+        "sms",
+        "whatsapp",
+        "upi",
+        "tg"
+    )
+
     fun openExternalUri(context: Context, targetUri: Uri): Boolean {
         val scheme = targetUri.scheme?.lowercase(Locale.ROOT).orEmpty()
+        if (scheme.isEmpty() || scheme in blockedSchemes) {
+            return false
+        }
         if (scheme == "intent") {
             return runCatching {
                 val parsed = Intent.parseUri(targetUri.toString(), Intent.URI_INTENT_SCHEME).apply {
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                    component = null
+                    selector = null
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
+                val parsedScheme = parsed.scheme?.lowercase(Locale.ROOT).orEmpty()
+                if (parsedScheme in blockedSchemes) return@runCatching false
                 context.startActivity(parsed)
                 true
             }.recoverCatching {
                 val fallback = Intent.parseUri(targetUri.toString(), Intent.URI_INTENT_SCHEME)
                     .getStringExtra("browser_fallback_url")
-                if (!fallback.isNullOrBlank()) {
+                    ?.trim()
+                if (!fallback.isNullOrBlank() && fallback.startsWith("https://", ignoreCase = true)) {
                     context.startActivity(
                         Intent(Intent.ACTION_VIEW, Uri.parse(fallback)).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -235,6 +262,9 @@ internal object WebViewPlatformSupport {
                     false
                 }
             }.getOrDefault(false)
+        }
+        if (scheme !in allowedExternalSchemes) {
+            return false
         }
 
         val launched = runCatching {

@@ -243,16 +243,109 @@ async function startServer() {
     return parts.join('\n');
   };
 
-  app.options('/api/chat', (_req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+  const OWNER_EMAIL = 'ytrajesh210@gmail.com';
+
+  const readFirebaseWebApiKey = (): string => {
+    const fromEnv = process.env.FIREBASE_WEB_API_KEY?.trim() || process.env.VITE_FIREBASE_API_KEY?.trim();
+    if (fromEnv) return fromEnv;
+    try {
+      const fbSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'firebase.ts'), 'utf8');
+      const match = fbSrc.match(/apiKey:\s*['"]([^'"]+)['"]/);
+      return match?.[1]?.trim() || '';
+    } catch {
+      return '';
+    }
+  };
+
+  const isAllowedOrigin = (originHeader: string | undefined, hostHeader: string | undefined): boolean => {
+    if (!originHeader) return true;
+    try {
+      const parsed = new URL(originHeader);
+      const oHost = parsed.hostname.toLowerCase();
+      const reqHost = (hostHeader || '').split(':')[0].toLowerCase();
+      if (reqHost && oHost === reqHost) return true;
+      if (oHost === 'ytrajesh210-netizen.github.io') return true;
+      if (oHost.endsWith('.run.app')) return true;
+      if (oHost === 'localhost' || oHost === '127.0.0.1') return true;
+      return false;
+    } catch {
+      return false;
+    }
+  };
+
+  const applyChatCors = (req: express.Request, res: express.Response): boolean => {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+    const host = typeof req.headers['x-forwarded-host'] === 'string'
+      ? req.headers['x-forwarded-host'].split(',')[0].trim()
+      : req.headers.host;
+    if (!origin) return true;
+    if (!isAllowedOrigin(origin, host)) return false;
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    return true;
+  };
+
+  const requireVerifiedOwner: express.RequestHandler = async (req, res, next) => {
+    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+    const match = authHeader.match(/^Bearer\s+(\S+)$/i);
+    const idToken = match?.[1]?.trim();
+    if (!idToken) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const apiKey = readFirebaseWebApiKey();
+    if (!apiKey) {
+      res.status(503).json({ error: 'Auth verification service unavailable.' });
+      return;
+    }
+    try {
+      const verifyRes = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken }),
+        }
+      );
+      if (!verifyRes.ok) {
+        res.status(401).json({ error: 'Invalid or expired session token.' });
+        return;
+      }
+      const data = (await verifyRes.json()) as {
+        users?: Array<{ email?: string; emailVerified?: boolean }>;
+      };
+      const user = data.users?.[0];
+      if (!user || !user.email || user.email.trim().toLowerCase() !== OWNER_EMAIL || user.emailVerified !== true) {
+        res.status(403).json({ error: 'Owner access required.' });
+        return;
+      }
+      next();
+    } catch {
+      res.status(502).json({ error: 'Unable to verify owner session.' });
+    }
+  };
+
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+
+  app.options('/api/chat', (req, res) => {
+    if (!applyChatCors(req, res)) {
+      res.sendStatus(403);
+      return;
+    }
     res.sendStatus(204);
   });
 
   app.post('/api/chat', async (req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    if (!applyChatCors(req, res)) {
+      res.status(403).json({ error: 'Origin not allowed.' });
+      return;
+    }
 
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
@@ -262,11 +355,12 @@ async function startServer() {
       return;
     }
 
-    const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+    const rawMessage = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+    const message = rawMessage.slice(0, 4000);
     const history = Array.isArray(req.body?.history) ? (req.body.history as ChatHistoryItem[]) : [];
     const clientCtx =
       req.body?.appContext && typeof req.body.appContext === 'object'
-        ? JSON.stringify(req.body.appContext)
+        ? JSON.stringify(req.body.appContext).slice(0, 16000)
         : '';
 
     if (!message) {
@@ -290,7 +384,7 @@ async function startServer() {
           .slice(-20)
           .map((item) => ({
             role: item.role,
-            parts: [{ text: item.text }],
+            parts: [{ text: item.text.slice(0, 4000) }],
           })),
         {
           role: 'user',
@@ -382,7 +476,8 @@ async function startServer() {
     }
   });
 
-  app.get('/api/android-files', (_req, res) => {
+  app.get('/api/android-files', requireVerifiedOwner, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const paths = collectAndroidFilePaths();
     const files: AndroidFileEntry[] = paths.map((relPath) => {
       const absPath = path.join(ROOT_DIR, relPath);
@@ -406,7 +501,8 @@ async function startServer() {
     res.json({ files });
   });
 
-  app.get('/api/download-android-zip', (_req, res) => {
+  app.get('/api/download-android-zip', requireVerifiedOwner, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const paths = collectAndroidFilePaths();
     const zipBuffer = createZipArchive(paths);
     res.setHeader('Content-Type', 'application/zip');

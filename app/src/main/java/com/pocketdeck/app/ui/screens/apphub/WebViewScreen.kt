@@ -135,10 +135,28 @@ private fun parseBarColorHex(rawHex: String?, fallback: Int): Int {
 }
 
 private fun isLightBarColor(colorInt: Int): Boolean {
-    val lum = (0.299 * android.graphics.Color.red(colorInt) +
-        0.587 * android.graphics.Color.green(colorInt) +
-        0.114 * android.graphics.Color.blue(colorInt))
-    return lum > 165.0
+    fun linearize(channel: Int): Double {
+        val c = channel / 255.0
+        return if (c <= 0.03928) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
+    }
+    val lum = 0.2126 * linearize(android.graphics.Color.red(colorInt)) +
+        0.7152 * linearize(android.graphics.Color.green(colorInt)) +
+        0.0722 * linearize(android.graphics.Color.blue(colorInt))
+    return lum > 0.40
+}
+
+private fun isTrustedMexiShellUrl(rawUrl: String?): Boolean {
+    if (rawUrl.isNullOrBlank()) return false
+    val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
+    val scheme = uri.scheme?.lowercase().orEmpty()
+    val host = uri.host?.lowercase().orEmpty()
+    if (scheme != "https" && !(scheme == "http" && (host == "localhost" || host == "127.0.0.1"))) {
+        return false
+    }
+    return host == "ytrajesh210-netizen.github.io" ||
+        host.endsWith(".run.app") ||
+        host == "localhost" ||
+        host == "127.0.0.1"
 }
 
 private const val MEXI_BAR_COLOR_SYNC_JS = """
@@ -238,16 +256,16 @@ private const val MEXI_BAR_COLOR_SYNC_JS = """
     var w = Math.max(1, window.innerWidth || 0);
     var h = Math.max(1, window.innerHeight || 0);
     var topRgb = pickDominant([
-      [Math.round(w * 0.5), 6],
-      [Math.round(w * 0.15), 8],
-      [Math.round(w * 0.85), 8],
-      [Math.round(w * 0.5), 18],
-      [Math.round(w * 0.25), 18]
+      [Math.round(w * 0.5), 4],
+      [Math.round(w * 0.15), 4],
+      [Math.round(w * 0.85), 4],
+      [Math.round(w * 0.5), 14],
+      [Math.round(w * 0.25), 14]
     ]);
     var botRgb = pickDominant([
-      [Math.round(w * 0.5), Math.max(1, h - 6)],
-      [Math.round(w * 0.2), Math.max(1, h - 6)],
-      [Math.round(w * 0.8), Math.max(1, h - 6)]
+      [Math.round(w * 0.5), Math.max(1, h - 4)],
+      [Math.round(w * 0.2), Math.max(1, h - 4)],
+      [Math.round(w * 0.8), Math.max(1, h - 4)]
     ]);
     var bodyRgb = (document.body && resolveEffectiveBg(document.body)) ||
       (document.documentElement && resolveEffectiveBg(document.documentElement)) || null;
@@ -265,6 +283,7 @@ private const val MEXI_BAR_COLOR_SYNC_JS = """
 
 private class MexiJsBridge(
     private val mainHandler: Handler,
+    private val isTrustedCaller: () -> Boolean,
     private val onOpenSite: (String, String, String, Long, Boolean) -> Unit,
     private val onCloseExternal: () -> Unit,
     private val onLogoutAllApps: () -> Unit,
@@ -272,17 +291,25 @@ private class MexiJsBridge(
     private val onPrepareGoogleSignIn: (String) -> Unit,
     private val onSetSystemBars: (String, String) -> Unit
 ) {
+    private fun runIfTrusted(action: () -> Unit) {
+        mainHandler.post {
+            if (isTrustedCaller()) {
+                action()
+            }
+        }
+    }
+
     @JavascriptInterface
     fun openWebsite(name: String, url: String) {
         if (url.isBlank()) return
-        mainHandler.post { onOpenSite("", name.ifBlank { url }, url, -1L, false) }
+        runIfTrusted { onOpenSite("", name.ifBlank { url }, url, -1L, false) }
     }
 
     @JavascriptInterface
     fun openWebsiteWithExpiry(appId: String, name: String, url: String, expiresAtMs: Double) {
         if (url.isBlank()) return
         val exp = if (expiresAtMs.isFinite()) expiresAtMs.toLong() else -1L
-        mainHandler.post { onOpenSite(appId, name.ifBlank { appId.ifBlank { url } }, url, exp, false) }
+        runIfTrusted { onOpenSite(appId, name.ifBlank { appId.ifBlank { url } }, url, exp, false) }
     }
 
     @JavascriptInterface
@@ -295,38 +322,38 @@ private class MexiJsBridge(
     ) {
         if (url.isBlank()) return
         val exp = if (expiresAtMs.isFinite()) expiresAtMs.toLong() else -1L
-        mainHandler.post { onOpenSite(appId, name.ifBlank { appId.ifBlank { url } }, url, exp, isPaid) }
+        runIfTrusted { onOpenSite(appId, name.ifBlank { appId.ifBlank { url } }, url, exp, isPaid) }
     }
 
     @JavascriptInterface
     fun closeExternalWebView() {
-        mainHandler.post { onCloseExternal() }
+        runIfTrusted { onCloseExternal() }
     }
 
     @JavascriptInterface
     fun logoutAllApps() {
-        mainHandler.post { onLogoutAllApps() }
+        runIfTrusted { onLogoutAllApps() }
     }
 
     @JavascriptInterface
     fun closeLiveShell() {
-        mainHandler.post { onCloseExternal() }
+        runIfTrusted { onCloseExternal() }
     }
 
     @JavascriptInterface
     fun startGoogleSignIn(webClientId: String) {
-        mainHandler.post { onStartGoogleSignIn(webClientId) }
+        runIfTrusted { onStartGoogleSignIn(webClientId) }
     }
 
     @JavascriptInterface
     fun prepareGoogleSignIn(webClientId: String) {
-        mainHandler.post { onPrepareGoogleSignIn(webClientId) }
+        runIfTrusted { onPrepareGoogleSignIn(webClientId) }
     }
 
     @JavascriptInterface
     fun openExternalUrl(url: String) {
         if (url.isBlank()) return
-        mainHandler.post { onOpenSite("", "External", url, -1L, false) }
+        runIfTrusted { onOpenSite("", "External", url, -1L, false) }
     }
 
     @JavascriptInterface
@@ -337,7 +364,7 @@ private class MexiJsBridge(
 
     @JavascriptInterface
     fun setSystemBars(topHex: String, bottomHex: String) {
-        mainHandler.post { onSetSystemBars(topHex, bottomHex) }
+        runIfTrusted { onSetSystemBars(topHex, bottomHex) }
     }
 }
 
@@ -717,6 +744,7 @@ fun WebViewScreen(
                     ViewCompat.setOnApplyWindowInsetsListener(parent, null)
                 }
                 ViewCompat.setOnApplyWindowInsetsListener(view, null)
+                runCatching { view.removeJavascriptInterface("MexiNative") }
                 view.destroy()
             }
         }
@@ -814,11 +842,14 @@ fun WebViewScreen(
                     }
                     settings.javaScriptCanOpenWindowsAutomatically = true
                     settings.setSupportMultipleWindows(false)
-                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     settings.mediaPlaybackRequiresUserGesture = false
                     settings.setGeolocationEnabled(true)
-                    settings.allowFileAccess = true
+                    settings.allowFileAccess = false
                     settings.allowContentAccess = true
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        settings.safeBrowsingEnabled = true
+                    }
                     settings.userAgentString = settings.userAgentString
                         .replace("; wv", "")
                         .replace(Regex("Version/\\d+\\.\\d+\\s*"), "")
@@ -832,37 +863,17 @@ fun WebViewScreen(
                         addJavascriptInterface(
                             MexiJsBridge(
                                 mainHandler = Handler(Looper.getMainLooper()),
+                                isTrustedCaller = { isTrustedMexiShellUrl(currentWebView.url) },
                                 onOpenSite = { appId, siteName, siteUrl, expiresAtMs, isPaid ->
                                     if (siteName == "External") {
                                         runCatching {
-                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(siteUrl)).apply {
-                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            }
-                                            ctx.startActivity(intent)
-                                        }.onFailure {
-                                            if (siteUrl.startsWith("whatsapp://")) {
-                                                val parsed = Uri.parse(siteUrl)
-                                                val phone = parsed.getQueryParameter("phone").orEmpty()
-                                                val text = parsed.getQueryParameter("text").orEmpty()
-                                                val fallbackUrl = buildString {
-                                                    append("https://wa.me/")
-                                                    append(phone)
-                                                    if (text.isNotBlank()) {
-                                                        append("?text=")
-                                                        append(Uri.encode(text))
-                                                    }
-                                                }
-                                                runCatching {
-                                                    ctx.startActivity(
-                                                        Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl)).apply {
-                                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                        }
-                                                    )
-                                                }
-                                            }
+                                            WebViewPlatformSupport.openExternalUri(ctx, Uri.parse(siteUrl))
                                         }
                                     } else {
-                                        onOpenExternalSite?.invoke(appId, siteName, siteUrl, expiresAtMs, isPaid)
+                                        val targetScheme = runCatching { Uri.parse(siteUrl).scheme?.lowercase() }.getOrNull().orEmpty()
+                                        if (targetScheme == "https") {
+                                            onOpenExternalSite?.invoke(appId, siteName, siteUrl, expiresAtMs, isPaid)
+                                        }
                                     }
                                 },
                                 onCloseExternal = {
@@ -938,6 +949,19 @@ fun WebViewScreen(
                             val isWhatsappHttp = (scheme == "http" || scheme == "https") &&
                                 (host == "wa.me" || host == "api.whatsapp.com" || host == "chat.whatsapp.com")
                             if ((scheme == "http" || scheme == "https") && !isWhatsappHttp) {
+                                // Keep the privileged live shell strictly on trusted Mexi/Google auth origins
+                                val isAllowedAuthHost = host == "accounts.google.com" ||
+                                    host.endsWith(".firebaseapp.com") ||
+                                    host.endsWith(".googleapis.com") ||
+                                    host == "apis.google.com"
+                                if (isLiveShell && request.isForMainFrame && !isTrustedMexiShellUrl(targetUri.toString()) && !isAllowedAuthHost) {
+                                    if (scheme == "https") {
+                                        onOpenExternalSite?.invoke("", host.ifBlank { "External" }, targetUri.toString(), -1L, false)
+                                    } else {
+                                        WebViewPlatformSupport.openExternalUri(ctx, targetUri)
+                                    }
+                                    return true
+                                }
                                 return false
                             }
                             WebViewPlatformSupport.openExternalUri(ctx, targetUri)

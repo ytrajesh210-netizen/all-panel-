@@ -133,6 +133,8 @@ class ExternalWebViewActivity : ComponentActivity() {
     private var statusBarSpacerRef: View? = null
     private var navBarSpacerRef: View? = null
     private var lastScrollBarSyncMs: Long = 0L
+    private var lastAppliedTopColor: Int = 0
+    private var lastAppliedBottomColor: Int = 0
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var pageLoadFailed = false
@@ -328,11 +330,56 @@ class ExternalWebViewActivity : ComponentActivity() {
         )
     }
 
-    private fun syncSystemBarsToPage(view: WebView?) {
+    private fun isLightBarColor(colorInt: Int): Boolean {
+        fun linearize(channel: Int): Double {
+            val c = channel / 255.0
+            return if (c <= 0.03928) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
+        }
+        val lum = 0.2126 * linearize(Color.red(colorInt)) +
+            0.7152 * linearize(Color.green(colorInt)) +
+            0.0722 * linearize(Color.blue(colorInt))
+        return lum > 0.40
+    }
+
+    private fun applySystemBarColors(topColor: Int, bottomColor: Int) {
+        if (isFinishing || isDestroyed) return
+        if (topColor == lastAppliedTopColor && bottomColor == lastAppliedBottomColor) return
+        lastAppliedTopColor = topColor
+        lastAppliedBottomColor = bottomColor
+
+        window.decorView.setBackgroundColor(topColor)
+        rootLayoutRef?.setBackgroundColor(topColor)
+        verticalHostRef?.setBackgroundColor(topColor)
+        statusBarSpacerRef?.setBackgroundColor(topColor)
+        navBarSpacerRef?.setBackgroundColor(bottomColor)
+        webContainerRef?.setBackgroundColor(topColor)
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = isLightBarColor(topColor)
+        controller.isAppearanceLightNavigationBars = isLightBarColor(bottomColor)
+    }
+
+    private inner class MexiBarBridge {
+        @JavascriptInterface
+        fun onBars(topHex: String?, bottomHex: String?) {
+            val cleanTop = topHex?.trim().orEmpty()
+            if (!Regex("^#[0-9A-Fa-f]{6}$").matches(cleanTop)) return
+            val cleanBottom = bottomHex?.trim().orEmpty().ifEmpty { cleanTop }
+            if (!Regex("^#[0-9A-Fa-f]{6}$").matches(cleanBottom)) return
+            val topColor = runCatching { Color.parseColor(cleanTop) }.getOrNull() ?: return
+            val bottomColor = runCatching { Color.parseColor(cleanBottom) }.getOrNull() ?: topColor
+            mainHandler.post {
+                applySystemBarColors(topColor, bottomColor)
+            }
+        }
+    }
+
+    private fun installSystemBarColorWatcher(view: WebView?, forceReset: Boolean = false) {
         if (view == null || isFinishing || isDestroyed) return
+        val resetJs = if (forceReset) "window.__mexiLastBarKey = '';" else ""
         val js = """
             (function() {
               try {
+                $resetJs
                 function parseAnyColor(str) {
                   if (!str) return null;
                   var s = String(str).trim();
@@ -424,76 +471,91 @@ class ExternalWebViewActivity : ComponentActivity() {
                   function p(n) { var h = Math.max(0, Math.min(255, n)).toString(16); return h.length === 1 ? '0' + h : h; }
                   return ('#' + p(rgb[0]) + p(rgb[1]) + p(rgb[2])).toUpperCase();
                 }
-                var w = Math.max(1, window.innerWidth || 0);
-                var h = Math.max(1, window.innerHeight || 0);
-                var topRgb = pickDominant([
-                  [Math.round(w * 0.5), 6],
-                  [Math.round(w * 0.15), 8],
-                  [Math.round(w * 0.85), 8],
-                  [Math.round(w * 0.5), 18],
-                  [Math.round(w * 0.25), 18]
-                ]);
-                var botRgb = pickDominant([
-                  [Math.round(w * 0.5), Math.max(1, h - 6)],
-                  [Math.round(w * 0.2), Math.max(1, h - 6)],
-                  [Math.round(w * 0.8), Math.max(1, h - 6)]
-                ]);
-                var bodyRgb = (document.body && resolveEffectiveBg(document.body)) ||
-                  (document.documentElement && resolveEffectiveBg(document.documentElement)) || null;
-                var meta = document.querySelector('meta[name="theme-color"]');
-                var mc = meta && parseAnyColor(meta.getAttribute('content'));
-                var metaHex = mc ? toHex([mc[0], mc[1], mc[2]]) : '';
-                var topHex = toHex(topRgb) || metaHex || toHex(bodyRgb);
-                var bottomHex = toHex(botRgb) || toHex(bodyRgb) || topHex;
-                return JSON.stringify({ top: topHex, bottom: bottomHex });
-              } catch (e) {
-                return '';
-              }
+                function sampleBars(forceEmit) {
+                  try {
+                    var w = Math.max(1, window.innerWidth || 0);
+                    var h = Math.max(1, window.innerHeight || 0);
+                    var topRgb = pickDominant([
+                      [Math.round(w * 0.5), 4],
+                      [Math.round(w * 0.15), 4],
+                      [Math.round(w * 0.85), 4],
+                      [Math.round(w * 0.5), 14],
+                      [Math.round(w * 0.25), 14]
+                    ]);
+                    var botRgb = pickDominant([
+                      [Math.round(w * 0.5), Math.max(1, h - 4)],
+                      [Math.round(w * 0.2), Math.max(1, h - 4)],
+                      [Math.round(w * 0.8), Math.max(1, h - 4)]
+                    ]);
+                    var bodyRgb = (document.body && resolveEffectiveBg(document.body)) ||
+                      (document.documentElement && resolveEffectiveBg(document.documentElement)) || null;
+                    var meta = document.querySelector('meta[name="theme-color"]');
+                    var mc = meta && parseAnyColor(meta.getAttribute('content'));
+                    var metaHex = mc ? toHex([mc[0], mc[1], mc[2]]) : '';
+                    var topHex = toHex(topRgb) || metaHex || toHex(bodyRgb);
+                    var bottomHex = toHex(botRgb) || toHex(bodyRgb) || topHex;
+                    if (!topHex) return '';
+                    var barKey = topHex + '|' + bottomHex;
+                    if (forceEmit || window.__mexiLastBarKey !== barKey) {
+                      window.__mexiLastBarKey = barKey;
+                      if (window.MexiBarUi && typeof window.MexiBarUi.onBars === 'function') {
+                        window.MexiBarUi.onBars(topHex, bottomHex);
+                      }
+                    }
+                    return barKey;
+                  } catch (err) {
+                    return '';
+                  }
+                }
+                window.__mexiSampleBars = sampleBars;
+                sampleBars(true);
+
+                if (!window.__mexiBarWatcherInstalled) {
+                  window.__mexiBarWatcherInstalled = true;
+                  var scheduleBurst = function() {
+                    setTimeout(function() { sampleBars(false); }, 60);
+                    setTimeout(function() { sampleBars(false); }, 220);
+                    setTimeout(function() { sampleBars(false); }, 520);
+                  };
+                  document.addEventListener('click', scheduleBurst, true);
+                  document.addEventListener('change', scheduleBurst, true);
+                  document.addEventListener('transitionend', function() { sampleBars(false); }, true);
+                  document.addEventListener('animationend', function() { sampleBars(false); }, true);
+                  window.addEventListener('hashchange', scheduleBurst);
+                  window.addEventListener('popstate', scheduleBurst);
+                  if (window.matchMedia) {
+                    try {
+                      var mq = window.matchMedia('(prefers-color-scheme: dark)');
+                      if (mq.addEventListener) mq.addEventListener('change', scheduleBurst);
+                    } catch (e) {}
+                  }
+                  if (typeof MutationObserver === 'function') {
+                    var attrObs = new MutationObserver(scheduleBurst);
+                    var watchAttrs = ['class', 'style', 'data-theme', 'data-color-mode', 'data-color-scheme'];
+                    if (document.documentElement) {
+                      attrObs.observe(document.documentElement, { attributes: true, attributeFilter: watchAttrs });
+                    }
+                    if (document.body) {
+                      attrObs.observe(document.body, { attributes: true, attributeFilter: watchAttrs });
+                    }
+                    var metaObs = new MutationObserver(scheduleBurst);
+                    if (document.head) {
+                      metaObs.observe(document.head, { childList: true, subtree: true, attributes: true, attributeFilter: ['content'] });
+                    }
+                  }
+                  setInterval(function() {
+                    if (!document.hidden) sampleBars(false);
+                  }, 350);
+                }
+              } catch (e) {}
             })();
         """.trimIndent()
-        view.evaluateJavascript(js) { rawResult ->
-            if (isFinishing || isDestroyed) return@evaluateJavascript
-            val clean = rawResult?.trim().orEmpty()
-            if (clean.isEmpty() || clean == "null" || clean == "\"\"") return@evaluateJavascript
-            val obj = runCatching {
-                val jsonStr = if (clean.startsWith("\"") && clean.endsWith("\"")) {
-                    org.json.JSONTokener(clean).nextValue().toString()
-                } else {
-                    clean
-                }
-                JSONObject(jsonStr)
-            }.getOrNull() ?: return@evaluateJavascript
+        view.evaluateJavascript(js, null)
+    }
 
-            val topHex = obj.optString("top").trim()
-            val bottomHex = obj.optString("bottom").trim().ifEmpty { topHex }
-            val topColor = if (Regex("^#[0-9A-Fa-f]{6}$").matches(topHex)) {
-                runCatching { Color.parseColor(topHex) }.getOrNull()
-            } else {
-                null
-            } ?: return@evaluateJavascript
-            val bottomColor = if (Regex("^#[0-9A-Fa-f]{6}$").matches(bottomHex)) {
-                runCatching { Color.parseColor(bottomHex) }.getOrNull()
-            } else {
-                null
-            } ?: topColor
-
-            val topLum = (0.299 * Color.red(topColor) +
-                0.587 * Color.green(topColor) +
-                0.114 * Color.blue(topColor))
-            val bottomLum = (0.299 * Color.red(bottomColor) +
-                0.587 * Color.green(bottomColor) +
-                0.114 * Color.blue(bottomColor))
-
-            window.decorView.setBackgroundColor(topColor)
-            rootLayoutRef?.setBackgroundColor(topColor)
-            verticalHostRef?.setBackgroundColor(topColor)
-            statusBarSpacerRef?.setBackgroundColor(topColor)
-            navBarSpacerRef?.setBackgroundColor(bottomColor)
-            webContainerRef?.setBackgroundColor(topColor)
-            val controller = WindowCompat.getInsetsController(window, window.decorView)
-            controller.isAppearanceLightStatusBars = topLum > 165.0
-            controller.isAppearanceLightNavigationBars = bottomLum > 165.0
-        }
+    private fun syncSystemBarsToPage(view: WebView?, forceReset: Boolean = false) {
+        if (view == null || isFinishing || isDestroyed) return
+        installSystemBarColorWatcher(view, forceReset)
     }
 
     private fun hideOmarThingSections(view: WebView?) {
@@ -1876,11 +1938,14 @@ class ExternalWebViewActivity : ComponentActivity() {
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.javaScriptCanOpenWindowsAutomatically = true
             settings.setSupportMultipleWindows(false)
-            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             settings.mediaPlaybackRequiresUserGesture = false
             settings.setGeolocationEnabled(true)
-            settings.allowFileAccess = true
+            settings.allowFileAccess = false
             settings.allowContentAccess = true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                settings.safeBrowsingEnabled = true
+            }
             settings.userAgentString = settings.userAgentString
                 .replace("; wv", "")
                 .replace(Regex("Version/\\d+\\.\\d+\\s*"), "")
@@ -1891,6 +1956,7 @@ class ExternalWebViewActivity : ComponentActivity() {
                 setAcceptThirdPartyCookies(currentWebView, true)
             }
 
+            addJavascriptInterface(MexiBarBridge(), "MexiBarUi")
             if (isPaidApp) {
                 addJavascriptInterface(MexiPaidBridge(), "MexiPaidUi")
             }
@@ -1920,13 +1986,15 @@ class ExternalWebViewActivity : ComponentActivity() {
 
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     progressBar.visibility = View.VISIBLE
+                    lastAppliedTopColor = 0
+                    lastAppliedBottomColor = 0
                 }
 
                 override fun onPageCommitVisible(view: WebView?, url: String?) {
                     super.onPageCommitVisible(view, url)
                     injectPaidStatusAndLogoutHook(view)
                     hideOmarThingSections(view)
-                    syncSystemBarsToPage(view)
+                    syncSystemBarsToPage(view, forceReset = true)
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -2219,6 +2287,8 @@ class ExternalWebViewActivity : ComponentActivity() {
 
         webView?.let { web ->
             ViewCompat.setOnApplyWindowInsetsListener(web, null)
+            runCatching { web.removeJavascriptInterface("MexiBarUi") }
+            runCatching { web.removeJavascriptInterface("MexiPaidUi") }
             (web.parent as? ViewGroup)?.removeView(web)
             web.destroy()
         }
