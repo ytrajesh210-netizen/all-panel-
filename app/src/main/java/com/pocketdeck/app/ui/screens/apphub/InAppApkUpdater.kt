@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import com.pocketdeck.app.BuildConfig
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -95,10 +96,12 @@ internal object InAppApkUpdater {
         }.getOrDefault(false)
     }
 
-    private fun isValidMatchingApk(context: Context, file: File): Boolean {
-        if (!hasApkMagicBytes(file)) return false
-        return runCatching {
-            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    private fun verifyApkStatus(context: Context, file: File): String? {
+        if (!hasApkMagicBytes(file)) {
+            return "Downloaded file is not a valid Mexi APK update."
+        }
+        val info = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 context.packageManager.getPackageArchiveInfo(
                     file.absolutePath,
                     PackageManager.PackageInfoFlags.of(0L)
@@ -107,8 +110,23 @@ internal object InAppApkUpdater {
                 @Suppress("DEPRECATION")
                 context.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
             }
-            info != null && info.packageName == context.packageName
-        }.getOrDefault(false)
+        }.getOrNull() ?: return "Downloaded file is not a valid Mexi APK update."
+
+        if (info.packageName != context.packageName) {
+            return "Downloaded file is not a valid Mexi APK update."
+        }
+
+        val remoteVersionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toLong()
+        }
+        if (remoteVersionCode < BuildConfig.VERSION_CODE.toLong()) {
+            return "This release is older than your installed Mexi version. Upload a newer APK on GitHub Releases."
+        }
+
+        return null
     }
 
     private fun emit(onState: (ApkUpdateProgressEvent) -> Unit, event: ApkUpdateProgressEvent) {
@@ -269,9 +287,10 @@ internal object InAppApkUpdater {
                     partFile.delete()
                 }
 
-                if (!isValidMatchingApk(appCtx, finalFile)) {
+                val apkError = verifyApkStatus(appCtx, finalFile)
+                if (apkError != null) {
                     finalFile.delete()
-                    throw IllegalStateException("Downloaded file is not a valid Mexi APK update.")
+                    throw IllegalStateException(apkError)
                 }
 
                 readyApkFile = finalFile
@@ -285,6 +304,7 @@ internal object InAppApkUpdater {
                     e is SecurityException -> "Update link was blocked for security."
                     e.message?.contains("HTTP 404") == true -> "Update APK was not found on release server."
                     e.message?.contains("valid Mexi APK") == true -> e.message.orEmpty()
+                    e.message?.contains("older than your installed") == true -> e.message.orEmpty()
                     else -> "Could not download update. Check your internet and try again."
                 }
                 emit(onState, ApkUpdateProgressEvent(state = "error", message = msg))
@@ -308,12 +328,13 @@ internal object InAppApkUpdater {
     ) {
         val appCtx = context.applicationContext
         val file = readyApkFile ?: File(getUpdateDir(appCtx), APK_FILE_NAME)
-        if (!file.exists() || !isValidMatchingApk(appCtx, file)) {
+        val apkError = if (file.exists()) verifyApkStatus(appCtx, file) else "Update file is missing. Please tap Update App again."
+        if (apkError != null) {
             emit(
                 onState,
                 ApkUpdateProgressEvent(
                     state = "error",
-                    message = "Update file is missing. Please tap Update App again."
+                    message = apkError
                 )
             )
             return
@@ -336,7 +357,7 @@ internal object InAppApkUpdater {
         if (canInstall) {
             waitingForInstallPermission = false
             val file = readyApkFile ?: File(getUpdateDir(appCtx), APK_FILE_NAME)
-            if (file.exists() && isValidMatchingApk(appCtx, file)) {
+            if (file.exists() && verifyApkStatus(appCtx, file) == null) {
                 launchInstallerInternal(appCtx, file, onState)
             }
         }
