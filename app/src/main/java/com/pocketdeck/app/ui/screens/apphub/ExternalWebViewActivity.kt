@@ -132,9 +132,7 @@ class ExternalWebViewActivity : ComponentActivity() {
     private var webContainerRef: View? = null
     private var statusBarSpacerRef: View? = null
     private var navBarSpacerRef: View? = null
-    private var lastScrollBarSyncMs: Long = 0L
-    private var lastAppliedTopColor: Int = 0
-    private var lastAppliedBottomColor: Int = 0
+    private val fixedSystemBarColor: Int = Color.parseColor("#0A0C10")
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var pageLoadFailed = false
@@ -330,232 +328,22 @@ class ExternalWebViewActivity : ComponentActivity() {
         )
     }
 
-    private fun isLightBarColor(colorInt: Int): Boolean {
-        fun linearize(channel: Int): Double {
-            val c = channel / 255.0
-            return if (c <= 0.03928) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
-        }
-        val lum = 0.2126 * linearize(Color.red(colorInt)) +
-            0.7152 * linearize(Color.green(colorInt)) +
-            0.0722 * linearize(Color.blue(colorInt))
-        return lum > 0.40
-    }
-
-    private fun applySystemBarColors(topColor: Int, bottomColor: Int) {
+    private fun applyFixedSystemBars() {
         if (isFinishing || isDestroyed) return
-        if (topColor == lastAppliedTopColor && bottomColor == lastAppliedBottomColor) return
-        lastAppliedTopColor = topColor
-        lastAppliedBottomColor = bottomColor
-
-        window.decorView.setBackgroundColor(topColor)
-        rootLayoutRef?.setBackgroundColor(topColor)
-        verticalHostRef?.setBackgroundColor(topColor)
-        statusBarSpacerRef?.setBackgroundColor(topColor)
-        navBarSpacerRef?.setBackgroundColor(bottomColor)
-        webContainerRef?.setBackgroundColor(topColor)
+        window.decorView.setBackgroundColor(fixedSystemBarColor)
+        rootLayoutRef?.setBackgroundColor(fixedSystemBarColor)
+        verticalHostRef?.setBackgroundColor(fixedSystemBarColor)
+        statusBarSpacerRef?.setBackgroundColor(fixedSystemBarColor)
+        navBarSpacerRef?.setBackgroundColor(fixedSystemBarColor)
+        webContainerRef?.setBackgroundColor(fixedSystemBarColor)
         val controller = WindowCompat.getInsetsController(window, window.decorView)
-        controller.isAppearanceLightStatusBars = isLightBarColor(topColor)
-        controller.isAppearanceLightNavigationBars = isLightBarColor(bottomColor)
-    }
-
-    private inner class MexiBarBridge {
-        @JavascriptInterface
-        fun onBars(topHex: String?, bottomHex: String?) {
-            val cleanTop = topHex?.trim().orEmpty()
-            if (!Regex("^#[0-9A-Fa-f]{6}$").matches(cleanTop)) return
-            val cleanBottom = bottomHex?.trim().orEmpty().ifEmpty { cleanTop }
-            if (!Regex("^#[0-9A-Fa-f]{6}$").matches(cleanBottom)) return
-            val topColor = runCatching { Color.parseColor(cleanTop) }.getOrNull() ?: return
-            val bottomColor = runCatching { Color.parseColor(cleanBottom) }.getOrNull() ?: topColor
-            mainHandler.post {
-                applySystemBarColors(topColor, bottomColor)
-            }
-        }
-    }
-
-    private fun installSystemBarColorWatcher(view: WebView?, forceReset: Boolean = false) {
-        if (view == null || isFinishing || isDestroyed) return
-        val resetJs = if (forceReset) "window.__mexiLastBarKey = '';" else ""
-        val js = """
-            (function() {
-              try {
-                $resetJs
-                function parseAnyColor(str) {
-                  if (!str) return null;
-                  var s = String(str).trim();
-                  if (!s || s === 'transparent' || s === 'none' || s === 'initial' || s === 'inherit') return null;
-                  var m = s.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*[,\/]\s*([\d.]+))?\s*\)/i);
-                  if (m) {
-                    var a = m[4] !== undefined ? parseFloat(m[4]) : 1;
-                    if (isNaN(a) || a < 0.15) return null;
-                    return [Math.round(parseFloat(m[1])), Math.round(parseFloat(m[2])), Math.round(parseFloat(m[3])), Math.min(1, a)];
-                  }
-                  var h6 = s.match(/#([0-9a-f]{6})\b/i);
-                  if (h6) {
-                    var v = h6[1];
-                    return [parseInt(v.slice(0,2),16), parseInt(v.slice(2,4),16), parseInt(v.slice(4,6),16), 1];
-                  }
-                  var h3 = s.match(/#([0-9a-f]{3})\b/i);
-                  if (h3) {
-                    var c = h3[1];
-                    return [parseInt(c[0]+c[0],16), parseInt(c[1]+c[1],16), parseInt(c[2]+c[2],16), 1];
-                  }
-                  return null;
-                }
-                function extractElColor(el) {
-                  var st = window.getComputedStyle(el);
-                  var bg = parseAnyColor(st.backgroundColor);
-                  if (bg) return bg;
-                  var bi = st.backgroundImage || '';
-                  if (bi.indexOf('gradient(') !== -1) {
-                    var gm = bi.match(/rgba?\([^)]+\)|#[0-9a-f]{6}\b|#[0-9a-f]{3}\b/i);
-                    if (gm) {
-                      var gc = parseAnyColor(gm[0]);
-                      if (gc) return gc;
-                    }
-                  }
-                  return null;
-                }
-                function resolveEffectiveBg(startEl) {
-                  var layers = [];
-                  var cur = startEl;
-                  while (cur && cur.nodeType === 1) {
-                    var c = extractElColor(cur);
-                    if (c) {
-                      layers.push(c);
-                      if (c[3] >= 0.96) break;
-                    }
-                    cur = cur.parentElement;
-                  }
-                  if (!layers.length) return null;
-                  var out;
-                  if (layers[layers.length - 1][3] >= 0.96) {
-                    var base = layers.pop();
-                    out = [base[0], base[1], base[2]];
-                  } else {
-                    var last = layers[layers.length - 1];
-                    out = [last[0], last[1], last[2]];
-                  }
-                  for (var i = layers.length - 1; i >= 0; i--) {
-                    var l = layers[i];
-                    var a = l[3];
-                    out = [
-                      Math.round(l[0] * a + out[0] * (1 - a)),
-                      Math.round(l[1] * a + out[1] * (1 - a)),
-                      Math.round(l[2] * a + out[2] * (1 - a))
-                    ];
-                  }
-                  return out;
-                }
-                function pickDominant(points) {
-                  var buckets = {};
-                  var bestKey = '';
-                  var bestCount = 0;
-                  for (var i = 0; i < points.length; i++) {
-                    var el = document.elementFromPoint(points[i][0], points[i][1]);
-                    if (!el) continue;
-                    var rgb = resolveEffectiveBg(el);
-                    if (!rgb) continue;
-                    var key = Math.round(rgb[0] / 8) + ',' + Math.round(rgb[1] / 8) + ',' + Math.round(rgb[2] / 8);
-                    if (!buckets[key]) buckets[key] = { count: 0, rgb: rgb };
-                    buckets[key].count++;
-                    if (buckets[key].count > bestCount) {
-                      bestCount = buckets[key].count;
-                      bestKey = key;
-                    }
-                  }
-                  return bestKey ? buckets[bestKey].rgb : null;
-                }
-                function toHex(rgb) {
-                  if (!rgb) return '';
-                  function p(n) { var h = Math.max(0, Math.min(255, n)).toString(16); return h.length === 1 ? '0' + h : h; }
-                  return ('#' + p(rgb[0]) + p(rgb[1]) + p(rgb[2])).toUpperCase();
-                }
-                function sampleBars(forceEmit) {
-                  try {
-                    var w = Math.max(1, window.innerWidth || 0);
-                    var h = Math.max(1, window.innerHeight || 0);
-                    var topRgb = pickDominant([
-                      [Math.round(w * 0.5), 4],
-                      [Math.round(w * 0.15), 4],
-                      [Math.round(w * 0.85), 4],
-                      [Math.round(w * 0.5), 14],
-                      [Math.round(w * 0.25), 14]
-                    ]);
-                    var botRgb = pickDominant([
-                      [Math.round(w * 0.5), Math.max(1, h - 4)],
-                      [Math.round(w * 0.2), Math.max(1, h - 4)],
-                      [Math.round(w * 0.8), Math.max(1, h - 4)]
-                    ]);
-                    var bodyRgb = (document.body && resolveEffectiveBg(document.body)) ||
-                      (document.documentElement && resolveEffectiveBg(document.documentElement)) || null;
-                    var meta = document.querySelector('meta[name="theme-color"]');
-                    var mc = meta && parseAnyColor(meta.getAttribute('content'));
-                    var metaHex = mc ? toHex([mc[0], mc[1], mc[2]]) : '';
-                    var topHex = toHex(topRgb) || metaHex || toHex(bodyRgb);
-                    var bottomHex = toHex(botRgb) || toHex(bodyRgb) || topHex;
-                    if (!topHex) return '';
-                    var barKey = topHex + '|' + bottomHex;
-                    if (forceEmit || window.__mexiLastBarKey !== barKey) {
-                      window.__mexiLastBarKey = barKey;
-                      if (window.MexiBarUi && typeof window.MexiBarUi.onBars === 'function') {
-                        window.MexiBarUi.onBars(topHex, bottomHex);
-                      }
-                    }
-                    return barKey;
-                  } catch (err) {
-                    return '';
-                  }
-                }
-                window.__mexiSampleBars = sampleBars;
-                sampleBars(true);
-
-                if (!window.__mexiBarWatcherInstalled) {
-                  window.__mexiBarWatcherInstalled = true;
-                  var scheduleBurst = function() {
-                    setTimeout(function() { sampleBars(false); }, 60);
-                    setTimeout(function() { sampleBars(false); }, 220);
-                    setTimeout(function() { sampleBars(false); }, 520);
-                  };
-                  document.addEventListener('click', scheduleBurst, true);
-                  document.addEventListener('change', scheduleBurst, true);
-                  document.addEventListener('transitionend', function() { sampleBars(false); }, true);
-                  document.addEventListener('animationend', function() { sampleBars(false); }, true);
-                  window.addEventListener('hashchange', scheduleBurst);
-                  window.addEventListener('popstate', scheduleBurst);
-                  if (window.matchMedia) {
-                    try {
-                      var mq = window.matchMedia('(prefers-color-scheme: dark)');
-                      if (mq.addEventListener) mq.addEventListener('change', scheduleBurst);
-                    } catch (e) {}
-                  }
-                  if (typeof MutationObserver === 'function') {
-                    var attrObs = new MutationObserver(scheduleBurst);
-                    var watchAttrs = ['class', 'style', 'data-theme', 'data-color-mode', 'data-color-scheme'];
-                    if (document.documentElement) {
-                      attrObs.observe(document.documentElement, { attributes: true, attributeFilter: watchAttrs });
-                    }
-                    if (document.body) {
-                      attrObs.observe(document.body, { attributes: true, attributeFilter: watchAttrs });
-                    }
-                    var metaObs = new MutationObserver(scheduleBurst);
-                    if (document.head) {
-                      metaObs.observe(document.head, { childList: true, subtree: true, attributes: true, attributeFilter: ['content'] });
-                    }
-                  }
-                  setInterval(function() {
-                    if (!document.hidden) sampleBars(false);
-                  }, 350);
-                }
-              } catch (e) {}
-            })();
-        """.trimIndent()
-        view.evaluateJavascript(js, null)
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
     }
 
     private fun syncSystemBarsToPage(view: WebView?, forceReset: Boolean = false) {
-        if (view == null || isFinishing || isDestroyed) return
-        installSystemBarColorWatcher(view, forceReset)
+        if (view == null && (isFinishing || isDestroyed)) return
+        applyFixedSystemBars()
     }
 
     private fun hideOmarThingSections(view: WebView?) {
@@ -1956,7 +1744,6 @@ class ExternalWebViewActivity : ComponentActivity() {
                 setAcceptThirdPartyCookies(currentWebView, true)
             }
 
-            addJavascriptInterface(MexiBarBridge(), "MexiBarUi")
             if (isPaidApp) {
                 addJavascriptInterface(MexiPaidBridge(), "MexiPaidUi")
             }
@@ -1986,25 +1773,21 @@ class ExternalWebViewActivity : ComponentActivity() {
 
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     progressBar.visibility = View.VISIBLE
-                    lastAppliedTopColor = 0
-                    lastAppliedBottomColor = 0
+                    applyFixedSystemBars()
                 }
 
                 override fun onPageCommitVisible(view: WebView?, url: String?) {
                     super.onPageCommitVisible(view, url)
                     injectPaidStatusAndLogoutHook(view)
                     hideOmarThingSections(view)
-                    syncSystemBarsToPage(view, forceReset = true)
+                    applyFixedSystemBars()
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     progressBar.visibility = View.GONE
                     injectPaidStatusAndLogoutHook(view)
                     hideOmarThingSections(view)
-                    syncSystemBarsToPage(view)
-                    mainHandler.postDelayed({ syncSystemBarsToPage(view) }, 250L)
-                    mainHandler.postDelayed({ syncSystemBarsToPage(view) }, 800L)
-                    mainHandler.postDelayed({ syncSystemBarsToPage(view) }, 1800L)
+                    applyFixedSystemBars()
                 }
 
                 override fun doUpdateVisitedHistory(
@@ -2013,8 +1796,7 @@ class ExternalWebViewActivity : ComponentActivity() {
                     isReload: Boolean
                 ) {
                     super.doUpdateVisitedHistory(view, url, isReload)
-                    syncSystemBarsToPage(view)
-                    mainHandler.postDelayed({ syncSystemBarsToPage(view) }, 300L)
+                    applyFixedSystemBars()
                 }
 
                 override fun onReceivedError(
@@ -2135,13 +1917,6 @@ class ExternalWebViewActivity : ComponentActivity() {
         statusBarSpacerRef = statusBarSpacer
         navBarSpacerRef = navBarSpacer
         webView = web
-        web.setOnScrollChangeListener { _, _, _, _, _ ->
-            val now = System.currentTimeMillis()
-            if (now - lastScrollBarSyncMs >= 220L) {
-                lastScrollBarSyncMs = now
-                syncSystemBarsToPage(web)
-            }
-        }
         webContainer.addView(web)
         webContainer.addView(progressBar)
         webContainer.addView(offlineOverlay)
@@ -2287,7 +2062,6 @@ class ExternalWebViewActivity : ComponentActivity() {
 
         webView?.let { web ->
             ViewCompat.setOnApplyWindowInsetsListener(web, null)
-            runCatching { web.removeJavascriptInterface("MexiBarUi") }
             runCatching { web.removeJavascriptInterface("MexiPaidUi") }
             (web.parent as? ViewGroup)?.removeView(web)
             web.destroy()

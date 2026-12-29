@@ -798,11 +798,10 @@ export default function App() {
       const shouldBeDark =
         profile.themeMode === 'dark' || (profile.themeMode === 'system' && systemDark);
       document.documentElement.classList.toggle('dark', shouldBeDark);
-      const topBarHex = shouldBeDark ? '#0A0C10' : '#F6F7FB';
-      const bottomBarHex = shouldBeDark ? '#14171F' : '#FFFFFF';
-      document.documentElement.style.backgroundColor = topBarHex;
+      const fixedBarHex = '#0A0C10';
+      document.documentElement.style.backgroundColor = shouldBeDark ? '#0A0C10' : '#F6F7FB';
       if (document.body) {
-        document.body.style.backgroundColor = topBarHex;
+        document.body.style.backgroundColor = shouldBeDark ? '#0A0C10' : '#F6F7FB';
       }
       let meta = document.querySelector('meta[name="theme-color"]');
       if (!meta) {
@@ -810,8 +809,8 @@ export default function App() {
         meta.setAttribute('name', 'theme-color');
         document.head.appendChild(meta);
       }
-      meta.setAttribute('content', topBarHex);
-      window.MexiNative?.setSystemBars?.(topBarHex, bottomBarHex);
+      meta.setAttribute('content', fixedBarHex);
+      window.MexiNative?.setSystemBars?.(fixedBarHex, fixedBarHex);
     };
 
     applyTheme();

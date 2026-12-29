@@ -418,39 +418,19 @@ fun WebViewScreen(
     var webContainerRef by remember { mutableStateOf<FrameLayout?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val composeContext = LocalContext.current
-    val defaultTopColor = if (isLiveShell) 0xFF0A0C10.toInt() else MaterialTheme.colorScheme.background.toArgb()
-    val defaultBottomColor = if (isLiveShell) 0xFF14171F.toInt() else MaterialTheme.colorScheme.background.toArgb()
-    var topBarColorInt by remember(isLiveShell) { mutableIntStateOf(defaultTopColor) }
-    var bottomBarColorInt by remember(isLiveShell) { mutableIntStateOf(defaultBottomColor) }
+    val fixedBarColor = 0xFF0A0C10.toInt()
+    val topBarColorInt = fixedBarColor
+    val bottomBarColorInt = fixedBarColor
 
-    val syncBarColorsFromPage: (WebView?) -> Unit = { view ->
-        if (view != null && isVisible) {
-            view.evaluateJavascript(MEXI_BAR_COLOR_SYNC_JS) { raw ->
-                val clean = raw?.trim().orEmpty()
-                if (clean.isEmpty() || clean == "null" || clean == "\"\"") return@evaluateJavascript
-                runCatching {
-                    val jsonStr = if (clean.startsWith("\"") && clean.endsWith("\"")) {
-                        org.json.JSONTokener(clean).nextValue().toString()
-                    } else {
-                        clean
-                    }
-                    val obj = JSONObject(jsonStr)
-                    val top = parseBarColorHex(obj.optString("top"), topBarColorInt)
-                    val bottom = parseBarColorHex(obj.optString("bottom"), bottomBarColorInt)
-                    topBarColorInt = top
-                    bottomBarColorInt = bottom
-                }
-            }
-        }
-    }
+    val syncBarColorsFromPage: (WebView?) -> Unit = { _ -> }
 
-    LaunchedEffect(topBarColorInt, bottomBarColorInt, isVisible) {
+    LaunchedEffect(isVisible) {
         if (!isVisible) return@LaunchedEffect
         val activity = composeContext.findActivity() ?: return@LaunchedEffect
-        activity.window.decorView.setBackgroundColor(topBarColorInt)
+        activity.window.decorView.setBackgroundColor(fixedBarColor)
         val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        controller.isAppearanceLightStatusBars = isLightBarColor(topBarColorInt)
-        controller.isAppearanceLightNavigationBars = isLightBarColor(bottomBarColorInt)
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
     }
 
     val grantAvailableMediaResources: (PermissionRequest) -> Unit = { request ->
@@ -959,12 +939,7 @@ fun WebViewScreen(
                                 },
                                 onStartGoogleSignIn = launchGoogleSignIn,
                                 onPrepareGoogleSignIn = prepareGoogleSignIn,
-                                onSetSystemBars = { topHex, bottomHex ->
-                                    val nextTop = parseBarColorHex(topHex, topBarColorInt)
-                                    val nextBottom = parseBarColorHex(bottomHex, nextTop)
-                                    topBarColorInt = nextTop
-                                    bottomBarColorInt = nextBottom
-                                },
+                                onSetSystemBars = { _, _ -> },
                                 onStartInAppApkUpdate = { updateUrl ->
                                     InAppApkUpdater.startDownloadAndInstall(ctx, updateUrl) { event ->
                                         val payload = JSONObject().apply {
