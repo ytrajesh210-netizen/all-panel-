@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { Code2, Gamepad2, Home, LayoutGrid, MessageSquareMore, RefreshCw, UserRound, WifiOff, X } from 'lucide-react';
+import { Bell, Code2, Gamepad2, Home, LayoutGrid, MessageSquareMore, RefreshCw, UserRound, WifiOff, X } from 'lucide-react';
 import { AppHubView } from './components/AppHubView';
 import { AiChatView } from './components/AiChatView';
 import { AuthGateView } from './components/AuthGateView';
@@ -130,6 +130,7 @@ export default function App() {
   const [mobileCodeOpen, setMobileCodeOpen] = useState(false);
   const [ackApkVersion] = useState(() => loadAcknowledgedApkVersion());
   const [forceApkModalOpen, setForceApkModalOpen] = useState(false);
+  const [updateToast, setUpdateToast] = useState<{ version: string; message: string } | null>(null);
   const [optimisticGoogleUser, setOptimisticGoogleUser] = useState<OptimisticGoogleUser | null>(null);
   const [authGateError, setAuthGateError] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -334,6 +335,36 @@ export default function App() {
     setProfileLoadedKey(activeAccountKey);
     setAvatarResetActive(false);
   }, [activeAccountKey, activeFallbackName, hasEffectiveUser]);
+
+  useEffect(() => {
+    if (!hasEffectiveUser) {
+      setUpdateToast(null);
+      return;
+    }
+
+    const syncUpdateNotification = () => {
+      const latestVer = (hubVisibility.latestApkVersion || '').trim();
+      const latestUrl = sanitizeApkDownloadUrl(hubVisibility.latestApkUrl);
+      if (!latestVer || !latestUrl || !isApkUpdateAvailable(hubVisibility, ackApkVersion)) {
+        setUpdateToast(null);
+        window.MexiNative?.clearAppUpdateNotification?.();
+        return;
+      }
+      const message = 'Update the latest version for new update';
+      setUpdateToast({ version: latestVer, message });
+      window.MexiNative?.notifyAppUpdate?.(latestVer, message);
+    };
+
+    syncUpdateNotification();
+
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        syncUpdateNotification();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [hasEffectiveUser, hubVisibility, ackApkVersion]);
 
   const currentUsername = normalizeAccessUsername(effectiveUser?.email || '');
   const currentUserAccess = currentUsername ? userAccessGrants[currentUsername] || null : null;
@@ -1159,6 +1190,46 @@ export default function App() {
                     Android Code
                   </button>
                 )}
+              </div>
+            )}
+
+            {updateToast && (
+              <div className="px-3 pt-2.5 shrink-0">
+                <div className="rounded-2xl bg-[#141923] border border-violet-500/40 px-3 py-2.5 flex items-center gap-2.5 shadow-lg">
+                  <div className="w-8 h-8 rounded-xl bg-violet-600/20 text-violet-400 flex items-center justify-center shrink-0">
+                    <Bell className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[11.5px] font-bold text-white leading-tight truncate">
+                      Update Available (
+                      {/^v/i.test(updateToast.version) || !/^\d/.test(updateToast.version)
+                        ? updateToast.version
+                        : `v${updateToast.version}`}
+                      )
+                    </div>
+                    <div className="text-[11px] text-slate-300 leading-snug">
+                      {updateToast.message}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUpdateToast(null);
+                      setForceApkModalOpen(true);
+                    }}
+                    className="min-h-[32px] px-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-bold whitespace-nowrap cursor-pointer shrink-0"
+                  >
+                    Update
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUpdateToast(null)}
+                    aria-label="Dismiss update notification"
+                    className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             )}
 

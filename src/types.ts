@@ -166,6 +166,8 @@ declare global {
       startInAppApkUpdate?: (url: string) => void;
       installDownloadedApk?: () => void;
       cancelInAppApkUpdate?: () => void;
+      notifyAppUpdate?: (version: string, message?: string) => void;
+      clearAppUpdateNotification?: () => void;
       getAppVersionName?: () => string;
       getAppVersionCode?: () => number;
       setSystemBars?: (topHex: string, bottomHex?: string) => void;

@@ -292,7 +292,9 @@ private class MexiJsBridge(
     private val onSetSystemBars: (String, String) -> Unit,
     private val onStartInAppApkUpdate: (String) -> Unit,
     private val onInstallDownloadedApk: () -> Unit,
-    private val onCancelInAppApkUpdate: () -> Unit
+    private val onCancelInAppApkUpdate: () -> Unit,
+    private val onNotifyAppUpdate: (String, String) -> Unit,
+    private val onClearAppUpdateNotification: () -> Unit
 ) {
     private fun runIfTrusted(action: () -> Unit) {
         mainHandler.post {
@@ -376,6 +378,17 @@ private class MexiJsBridge(
     }
 
     @JavascriptInterface
+    fun notifyAppUpdate(version: String, message: String) {
+        if (version.isBlank()) return
+        runIfTrusted { onNotifyAppUpdate(version, message) }
+    }
+
+    @JavascriptInterface
+    fun clearAppUpdateNotification() {
+        runIfTrusted { onClearAppUpdateNotification() }
+    }
+
+    @JavascriptInterface
     fun getAppVersionName(): String = BuildConfig.VERSION_NAME
 
     @JavascriptInterface
@@ -416,6 +429,8 @@ fun WebViewScreen(
     var customVideoView by remember { mutableStateOf<View?>(null) }
     var customVideoCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     var webContainerRef by remember { mutableStateOf<FrameLayout?>(null) }
+    var pendingUpdateNotif by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var hasAskedNotifPermission by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val composeContext = LocalContext.current
     val fixedBarColor = 0xFF0A0C10.toInt()
@@ -467,6 +482,16 @@ fun WebViewScreen(
         pendingPermissionRequest = null
         if (req != null) {
             grantAvailableMediaResources(req)
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val payload = pendingUpdateNotif
+        pendingUpdateNotif = null
+        if (granted && payload != null) {
+            InAppApkUpdater.showUpdateNotification(composeContext, payload.first, payload.second)
         }
     }
 
@@ -972,6 +997,19 @@ fun WebViewScreen(
                                 },
                                 onCancelInAppApkUpdate = {
                                     InAppApkUpdater.cancelDownload()
+                                },
+                                onNotifyAppUpdate = { version, message ->
+                                    val shown = InAppApkUpdater.showUpdateNotification(ctx, version, message)
+                                    if (!shown && !hasAskedNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        hasAskedNotifPermission = true
+                                        pendingUpdateNotif = version to message
+                                        runCatching {
+                                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                    }
+                                },
+                                onClearAppUpdateNotification = {
+                                    InAppApkUpdater.clearUpdateNotification(ctx)
                                 }
                             ),
                             "MexiNative"

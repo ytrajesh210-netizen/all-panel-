@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mexi-live-v107';
+const CACHE_NAME = 'mexi-live-v109';
 
 function extractEntryScript(html) {
   if (!html) return '';

@@ -1,5 +1,9 @@
 package com.pocketdeck.app.ui.screens.apphub
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -8,8 +12,12 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.pocketdeck.app.BuildConfig
+import com.pocketdeck.app.MainActivity
+import com.pocketdeck.app.R
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -32,6 +40,8 @@ internal object InAppApkUpdater {
     private const val UPDATES_DIR = "updates"
     private const val APK_FILE_NAME = "mexi-update.apk"
     private const val PART_FILE_NAME = "mexi-update.apk.part"
+    private const val NOTIF_CHANNEL_ID = "mexi_app_updates"
+    private const val NOTIF_ID_UPDATE = 4102
     private const val MAX_APK_BYTES = 180L * 1024L * 1024L
     private const val MAX_REDIRECTS = 8
     private const val CONNECT_TIMEOUT_MS = 15_000
@@ -429,6 +439,83 @@ internal object InAppApkUpdater {
                     )
                 )
             }
+        }
+    }
+
+    fun showUpdateNotification(
+        context: Context,
+        rawVersion: String,
+        rawMessage: String = ""
+    ): Boolean {
+        val appCtx = context.applicationContext
+        val cleanVer = rawVersion.trim().take(32)
+        if (cleanVer.isEmpty()) return true
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                appCtx,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+
+        val labelVer = if (cleanVer.startsWith("v", ignoreCase = true) || !cleanVer[0].isDigit()) {
+            cleanVer
+        } else {
+            "v$cleanVer"
+        }
+        val body = rawMessage.trim().take(160).ifEmpty {
+            "Update the latest version for new update"
+        }
+
+        runCatching {
+            val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    NOTIF_CHANNEL_ID,
+                    "App Updates",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Notifications when a new Mexi update is ready"
+                }
+                nm.createNotificationChannel(channel)
+            }
+
+            val launchIntent = Intent(appCtx, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("open_update_prompt", true)
+            }
+            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+            val pendingIntent = PendingIntent.getActivity(
+                appCtx,
+                NOTIF_ID_UPDATE,
+                launchIntent,
+                pendingFlags
+            )
+
+            val notification = NotificationCompat.Builder(appCtx, NOTIF_CHANNEL_ID)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle("Update Available ($labelVer)")
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build()
+
+            nm.notify(NOTIF_ID_UPDATE, notification)
+        }
+        return true
+    }
+
+    fun clearUpdateNotification(context: Context) {
+        val appCtx = context.applicationContext
+        runCatching {
+            val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(NOTIF_ID_UPDATE)
         }
     }
 }
